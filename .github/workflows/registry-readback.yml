@@ -1,0 +1,57 @@
+name: Verify private registry from isolated runner
+on: workflow_dispatch
+permissions: {}
+jobs:
+  verify:
+    if: github.repository == 'Wagz123/k8ator' && github.event.repository.private && github.ref == 'refs/heads/main' && github.actor == 'Wagz123' && github.triggering_actor == 'Wagz123'
+    runs-on: k8ator-ghcr-test-49453309394
+    timeout-minutes: 4
+    permissions:
+      packages: read
+    steps:
+      - name: Check anonymous denial and verify every blob by digest
+        shell: bash
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          python3 - <<'PY'
+          import base64, hashlib, io, json, os, tarfile
+          import urllib.request as web
+          from urllib.error import HTTPError
+          repo = 'wagz123/k8ator-registry-smoke'
+          digest = 'sha256:4c524e1fa1eb5e85b35e9760bb0da4040639d46b1ddda43b50ce64f142ccb1dc'
+          url = 'https://ghcr.io/v2/' + repo + '/'
+          def fetch(path, auth=None):
+              req = web.Request(path, headers={'Accept':'application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.manifest.v1+json'})
+              if auth:
+                  req.add_unredirected_header('Authorization',auth)
+              with web.urlopen(req, timeout=30) as r:
+                  return r.read(1048576)
+          def login(auth=None):
+              result = fetch('https://ghcr.io/token?service=ghcr.io&scope=repository:'+repo+':pull',auth)
+              return 'Bearer '+json.loads(result)['token']
+          manifest = url+'manifests/run-49453309394-1'
+          try:
+              fetch(manifest,login())
+          except HTTPError as error:
+              if error.code not in (401,403,404):
+                  raise
+              print('Anonymous access denied:',error.code)
+          else:
+              raise RuntimeError('Anonymous pull unexpectedly succeeded')
+          auth = login('Basic '+base64.b64encode(('Wagz123:'+os.environ.pop('TOKEN')).encode()).decode())
+          def checked(path, expected):
+              data = fetch(url+path,auth)
+              if 'sha256:'+hashlib.sha256(data).hexdigest() != expected:
+                  raise ValueError('Digest mismatch')
+              return data
+          obj = json.loads(checked('manifests/run-49453309394-1',digest))
+          def blob(item):
+              return checked('blobs/'+item['digest'],item['digest'])
+          config = json.loads(blob(obj['config']))
+          assert len(obj['layers']) == 1
+          with tarfile.open(fileobj=io.BytesIO(blob(obj['layers'][0]))) as tar:
+              assert tar.getnames() == ['probe.txt']
+              assert tar.extractfile('probe.txt').read() == b'private registry smoke test\n'
+          print('Verified manifest, config, sole layer and exact probe.txt contents:',digest)
+          PY
