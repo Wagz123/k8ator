@@ -1,5 +1,9 @@
 # K8ator
 
+**K8ator 0.2.0 Beta 1** is still undergoing testing. Start with disposable data in an isolated environment. This build has not been qualified for production use.
+
+Use [GitHub tag `v0.2.0`](https://github.com/Wagz123/k8ator/releases/tag/v0.2.0) and version `0.2.0` for the Helm chart and container images. Beta 1 describes the testing stage. The artifact versions are unchanged.
+
 **Vendor-independent storage migration for Kubernetes.** Move application data between compatible StorageClasses or manually provisioned persistent volumes (PVs) and persistent volume claims (PVCs) within one cluster. The source and destination can use different storage vendors.
 
 K8ator 0.2.0 supports up to **200 PVCs per migration plan**. This enforced limit reflects how many claims we can currently validate together in the lab. We plan to raise it as testing expands.
@@ -19,7 +23,7 @@ K8ator coordinates the copy, checks the destination and switches the application
 
 **Install for the migration window, then remove it.** K8ator is designed to run temporarily. Keep it available while you verify application reads and writes, decide whether to accept the migration or recover, and finish any remaining operations. The migrated application uses its Kubernetes storage directly after handoff. [Follow the removal checklist](deploy/helm/k8ator/README.md#safe-removal) before uninstalling.
 
-[Documentation](https://k8ator.deduplicated.space/) · [Downloads](https://github.com/Wagz123/k8ator/releases) · [Issues](https://github.com/Wagz123/k8ator/issues)
+[Documentation](https://k8ator.deduplicated.space/) · [Downloads](https://github.com/Wagz123/k8ator/releases/tag/v0.2.0) · [Issues](https://github.com/Wagz123/k8ator/issues)
 
 ## Before you move data
 
