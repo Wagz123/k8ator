@@ -1,0 +1,185 @@
+{{- $name := printf "%s-%s" .Release.Namespace .Release.Name | trunc 49 | trimSuffix "-" -}}
+{{- $id := printf "%s-%s" $name (printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 8) -}}
+{{- if and (ne (toString .Values.parallelCopies) "auto") (or (not (regexMatch "^([1-9][0-9]?|1[0-9][0-9]|200)$" (toString .Values.parallelCopies))) (and (gt (int .Values.parallelCopies) 1) (empty .Values.copyNode))) }}{{ fail "Use auto or 1-200 copies and specify a common copyNode for fixed parallel execution" }}{{ end }}
+{{- $watch := required "Specify watchNamespaces with at least one trusted workload namespace" .Values.watchNamespaces -}}
+{{- if not (kindIs "slice" $watch) }}{{ fail "watchNamespaces must be an array" }}{{ end }}
+{{- if eq (len $watch) 0 }}{{ fail "At least one trusted workload namespace is required" }}{{ end }}
+{{- if ne (len $watch) (len (uniq $watch)) }}{{ fail "Duplicate watch namespace" }}{{ end }}
+{{- if dig "lab" "clusterAdmin" false (dict "lab" (default dict .Values.lab)) }}{{ fail "Only scoped controller permissions are supported" }}{{ end }}
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8ator-controller
+  namespace: {{ .Release.Namespace }}
+automountServiceAccountToken: false
+{{- range $ns := $watch }}
+{{- if or (not (regexMatch "^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$" $ns)) (has $ns (list "default" "kube-system" "kube-node-lease" "kube-public" $.Release.Namespace)) }}{{ fail "Use a dedicated existing workload namespace, separate from the controller and system namespaces" }}{{ end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $id }}
+  namespace: {{ $ns | quote }}
+rules:
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims", "pods"]
+  verbs: [get, list, watch, create, patch, delete]
+- apiGroups: [""]
+  resources: ["persistentvolumeclaims"]
+  verbs: [update]
+- apiGroups: [""]
+  resources: ["resourcequotas", "events"]
+  verbs: ["list"]
+- apiGroups: [""]
+  resources: ["pods/eviction"]
+  verbs: [create]
+- apiGroups: ["groupsnapshot.storage.k8s.io"]
+  resources: [volumegroupsnapshots]
+  verbs: [get, create]
+- apiGroups: [""]
+  resources: ["pods/log"]
+  verbs: [get]
+- apiGroups: [""]
+  resources: ["configmaps"]
+  verbs: [get, list, create, update, patch]
+- apiGroups: [""]
+  resources: ["serviceaccounts"]
+  verbs: [get, create]
+- apiGroups: ["apps"]
+  resources: [deployments, replicasets, statefulsets, daemonsets]
+  verbs: [get, list, watch]
+- apiGroups: ["apps"]
+  resources: [deployments, statefulsets, deployments/scale, statefulsets/scale, replicasets/scale]
+  verbs: [get, update, patch]
+- apiGroups: ["batch"]
+  resources: [jobs, cronjobs]
+  verbs: [get, list, watch]
+- apiGroups: ["batch"]
+  resources: [jobs]
+  verbs: [create, patch, delete]
+- apiGroups: ["autoscaling"]
+  resources: [horizontalpodautoscalers]
+  verbs: [get, list, watch]
+- apiGroups: ["rbac.authorization.k8s.io"]
+  resources: [roles, rolebindings]
+  verbs: [get, list, create, delete]
+{{- range $p := $.Values.workloadPolicies }}
+{{- if hasKey $p "git" }}{{ fail "Repository credentials and Git updates have been removed" }}{{ end }}
+{{- if not (has $p.namespace $watch) }}{{ fail "Workload policy namespace outside watchNamespaces" }}{{ end }}
+{{- if eq $p.namespace $ns }}
+{{- if not (has $p.kind (list "StatefulSet" "Deployment")) }}{{ fail "Expected a StatefulSet or Deployment policy" }}{{ end }}
+{{- if eq $p.kind "StatefulSet" }}
+- apiGroups: [apps]
+  resources: [statefulsets, controllerrevisions]
+  verbs: [create]
+- apiGroups: [apps]
+  resources: [controllerrevisions]
+  verbs: [get]
+- apiGroups: [apps]
+  resources: [statefulsets]
+  verbs: [delete]
+  resourceNames: [{{ required "Workload name is required" $p.name | quote }}]
+{{- end }}
+{{- with $p.manager }}
+{{- $group := .group }}
+{{- $plural := .plural }}
+{{- if or (eq .kind "Kustomization") (eq .kind "Application") }}
+{{- fail "Automatic Git-backed policies require external reconciliation and are unsupported" }}
+{{- else if eq .kind "HelmRelease" }}
+{{- $group = "helm.toolkit.fluxcd.io" }}
+{{- $plural = "helmreleases" }}
+{{- else }}
+{{- if or (not (regexMatch "^[a-z0-9-]+([.][a-z0-9-]+)+$" (default "" $group))) (hasSuffix ".k8s.io" $group) (not (regexMatch "^[a-z][a-z0-9]+$" (default "" $plural))) }}{{ fail "Invalid custom operator resource" }}{{ end }}
+{{- end }}
+- apiGroups: [{{ $group | quote }}]
+  resources: [{{ $plural | quote }}]
+  resourceNames: [{{ required "Manager name is required" .name | quote }}]
+  verbs: [get, patch]
+{{- end }}
+{{- end }}
+{{- end }}
+- apiGroups: ["snapshot.storage.k8s.io"]
+  resources: [volumesnapshots]
+  verbs: [get, list, create, delete]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $id }}
+  namespace: {{ $ns | quote }}
+subjects:
+- {kind: ServiceAccount, name: k8ator-controller, namespace: {{ $.Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $id }}}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ $id }}
+rules:
+- apiGroups: [""]
+  resources: ["persistentvolumes"]
+  verbs: [get, update, patch]
+{{- if .Values.bulkVolumeInventory }}
+- apiGroups: [""]
+  resources: ["persistentvolumes"]
+  verbs: [list]
+{{- end }}
+- apiGroups: ["groupsnapshot.storage.k8s.io"]
+  resources: [volumegroupsnapshotclasses, volumegroupsnapshotcontents]
+  verbs: [get]
+- apiGroups: [""]
+  resources: [namespaces]
+  resourceNames: {{ append $watch "kube-system" | toJson }}
+  verbs: [get]
+- apiGroups: [""]
+  resources: [nodes]
+  verbs: [get, list]
+{{- if .Values.parallelDrivers }}
+- apiGroups: [storage.k8s.io]
+  resources: [csinodes]
+  verbs: [get]
+{{- end }}
+- apiGroups: [storage.k8s.io]
+  resources: [storageclasses, csidrivers, volumeattachments]
+  verbs: [get, list, watch]
+- apiGroups: [snapshot.storage.k8s.io]
+  resources: [volumesnapshotclasses, volumesnapshotcontents]
+  verbs: [get]
+{{- if .Values.consoleUsers }}
+- apiGroups: [authentication.k8s.io]
+  resources: [tokenreviews]
+  verbs: [create]
+{{- end }}
+# Per-run PV permissions are named and checked by the Kubernetes RBAC authorizer.
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterroles, clusterrolebindings]
+  verbs: [get, create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ $id }}
+subjects:
+- {kind: ServiceAccount, name: k8ator-controller, namespace: {{ .Release.Namespace }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ $id }}}
+{{- if .Values.operators }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: k8ator-console, namespace: {{ .Release.Namespace }}}
+rules:
+- {apiGroups: ["apps"], resources: [deployments], resourceNames: [k8ator-controller], verbs: [get]}
+- {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+- {apiGroups: [""], resources: [pods/portforward], verbs: [get, create]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: k8ator-console, namespace: {{ .Release.Namespace }}}
+subjects:
+{{- range .Values.operators }}
+{{- if or (not (has .kind (list "User" "Group"))) (empty .name) (has .name (list "system:anonymous" "system:authenticated" "system:unauthenticated" "system:serviceaccounts")) }}{{ fail "Set explicit named operators" }}{{ end }}
+- {kind: {{ .kind }}, name: {{ .name | quote }}, apiGroup: rbac.authorization.k8s.io}
+{{- end }}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: k8ator-console}
+{{- end }}

@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>k8ator · Storage inventory</title>
+<style>
+:root{color-scheme:light;--ink:#102847;--muted:#465f7c;--line:#cedced;--mist:#f2f6fc;--white:#fff;--nav:#0b2449;--blue:#155ac0;--blue-bg:#e5f0ff;--blue-dark:#114991;--ice:#eff6ff;--field-line:#a9bfdc;--amber:#855016;--amber-bg:#fff2df;--mono:"IBM Plex Mono",Consolas,monospace;--sans:"Inter","Segoe UI",Arial,sans-serif}
+*{box-sizing:border-box}body{margin:0;background:var(--mist);color:var(--ink);font:16px/1.48 var(--sans)}button,input,select{font:inherit;color:inherit}button,select,input[type=checkbox],input[type=radio]{cursor:pointer}button{border:1px solid var(--field-line);background:white;border-radius:7px;padding:8px 13px;font-size:14px;font-weight:650}button:hover{border-color:var(--blue);background:var(--ice)}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:3px solid #2674da;outline-offset:3px}button:disabled{opacity:.5;cursor:not-allowed}input[type=checkbox],input[type=radio]{width:16px;height:16px;accent-color:var(--blue);vertical-align:middle}.primary{background:var(--blue);border-color:var(--blue);color:white}.primary:hover{background:var(--blue-dark);color:white}.mast{background:var(--nav);color:#fff}.top,.wrap{max-width:1540px;margin:auto;padding-left:clamp(16px,3vw,52px);padding-right:clamp(16px,3vw,52px)}.top{min-height:64px;display:flex;align-items:center;gap:26px}.brand{font-size:26px;letter-spacing:-1.4px;font-weight:730;display:flex;gap:11px;align-items:center}.mark{position:relative;height:27px;width:25px;display:inline-block}.mark i{display:block;position:absolute;left:2px;top:7px;width:19px;height:13px;transform:skewY(-22deg);background:#65b6ff;border:2px solid var(--nav);border-radius:2px}.mark i:nth-child(2){top:12px;background:#b7e0ff}.mark i:nth-child(1){top:2px;background:#3085f7}.top nav{display:flex;align-self:stretch;align-items:stretch;gap:5px}.top nav button{border:0;border-bottom:3px solid transparent;border-radius:0;color:#c4d7f3;background:transparent;font-weight:550;padding:6px 13px 3px}.top nav button.active{border-bottom-color:#64baff;color:white}.env{margin-left:auto;font-family:var(--mono);font-size:13px;color:#e1eeff;display:flex;align-items:center;gap:10px}.demo{font:600 12px var(--sans);border:1px solid #5c7ba3;border-radius:15px;padding:3px 8px;color:#d7eaff}.wrap{padding-top:30px;padding-bottom:36px}.heading,.panelhead,.footer,.flex,.sectionHead{display:flex;align-items:center;justify-content:space-between;gap:12px}.heading{margin-bottom:22px;align-items:end}h1,h2,h3,p{margin:0}h1{font-size:clamp(29px,3vw,43px);line-height:1.15;letter-spacing:-1.7px;font-weight:650}h2{font-size:19px;letter-spacing:-.45px}h3{font-size:15px}.sub{color:var(--muted);margin-top:7px;font-size:15px}.stats{display:grid;grid-template-columns:repeat(4,1fr);background:white;border:1px solid var(--line);border-radius:10px;margin:0 0 21px;padding:15px 0}.stat{padding:0 21px;border-right:1px solid var(--line)}.stat:last-child{border:0}.stat span{font-size:13px;color:var(--muted);display:block}.stat b{font-size:26px;font-weight:630;letter-spacing:-.9px}.stat strong{font-size:14px;font-weight:500;color:var(--muted);margin-left:5px}.stat.warn b{color:var(--amber)}.layout{display:grid;grid-template-columns:minmax(0,2.05fr) minmax(295px,1fr);gap:18px;align-items:start}.card{background:white;border:1px solid var(--line);border-radius:10px;overflow:hidden}.panelhead,.footer{padding:15px 18px}.panelhead{border-bottom:1px solid var(--line)}.footer{background:#f8fbff;border-top:1px solid var(--line);font-size:14px}.tools{display:flex;gap:8px;flex-wrap:wrap;padding:13px 16px}.tools input,.tools select,.field select,.field input[type=datetime-local],.mapping select{padding:7px 10px;border:1px solid var(--field-line);border-radius:6px;background:white;font-size:14px;min-height:36px}.tools input{min-width:140px;flex:1}.tools select{max-width:170px}.tablewrap{overflow:auto}table{border-collapse:collapse;width:100%;font-size:14px;text-align:left}th{font-size:12px;color:var(--muted);font-weight:650;background:#f4f7fc;padding:8px 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);white-space:nowrap}td{padding:10px;border-bottom:1px solid #e2eaf5}tr:last-child td{border-bottom:0}.checkcell{width:34px;padding-right:0;padding-left:16px}.group td{padding-top:7px;padding-bottom:7px;background:#eaf0f9}.groupTitle{font-size:14px;font-weight:650}.groupMeta,.meta{font-size:12px;color:var(--muted)}.groupMeta{margin-left:8px}.claim-name{background:transparent;border:0;padding:2px 0;color:var(--blue);font:600 14px var(--mono);text-align:left}.claim-name:hover{text-decoration:underline;background:transparent}.current{background:var(--ice)}.current .checkcell{box-shadow:inset 3px 0 var(--blue)}.mono,code{font-family:var(--mono);font-size:.9em}.pill{display:inline-flex;align-items:center;white-space:nowrap;font:600 12px var(--sans);padding:4px 8px;border-radius:5px;color:var(--blue-dark);background:var(--blue-bg)}.pill.warn{background:var(--amber-bg);color:var(--amber)}.pill.neutral{background:#eaf0f9;color:var(--muted)}.detailHead{background:var(--blue-bg);padding:17px 19px;border-bottom:1px solid var(--line)}.detailHead h2{font-family:var(--mono);font-size:21px;margin:6px 0;word-break:break-word}.detailHead .meta{color:var(--muted)}.detailBody,.pad{padding:16px 19px}.details{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:5px 12px;margin:0;font-size:14px}.details dt{color:var(--muted)}.details dd{margin:0;overflow-wrap:anywhere}.section{border-top:1px solid var(--line);margin-top:16px;padding-top:13px}.section h3{margin-bottom:8px}.chain{display:grid;grid-template-columns:78px 1fr;gap:4px 7px;font-size:13px;margin:8px 0 12px}.chain span{color:var(--muted)}.chain b{font:500 13px var(--mono);overflow-wrap:anywhere}.note{padding:10px 12px;color:var(--amber);background:var(--amber-bg);border-left:3px solid #ca852e;font-size:14px;margin:12px 0}.info{background:var(--blue-bg);border-color:#3e7dcc;color:#10396d}.muted{color:var(--muted)}.count{font-variant-numeric:tabular-nums}.panelgrid{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(295px,1fr);gap:18px;align-items:start}.stack{display:grid;gap:16px}.formrow{display:flex;gap:12px;flex-wrap:wrap}.field{display:flex;flex-direction:column;gap:5px;flex:1;min-width:165px;font-size:14px;font-weight:600}.field input,.field select{width:100%;font-weight:400}fieldset{border:0;margin:0;padding:0}legend{font-size:14px;font-weight:650;margin-bottom:8px}.radio{display:flex;gap:8px;align-items:start;border:1px solid var(--line);border-radius:7px;padding:10px 12px;flex:1;min-width:168px;font-size:14px}.radio strong,.radio small{display:block}.radio small{color:var(--muted);font-size:12px}.radio:has(:checked){background:var(--ice);border-color:#3e7dcc}.actionlist{display:flex;gap:8px;flex-wrap:wrap}.mapping td{vertical-align:top}.mapping .meta{display:block}.binding{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}.binding div{background:var(--mist);padding:9px 11px;border-radius:5px;overflow-wrap:anywhere}.binding small{display:block;color:var(--muted);font-size:12px}.binding b{font:600 13px var(--mono)}.empty{padding:28px;color:var(--muted);text-align:center}.timeline{list-style:none;margin:0;padding:0}.timeline li{border-left:2px solid #9ec1ee;padding:0 0 15px 15px;margin-left:6px;position:relative}.timeline li:before{content:"";position:absolute;left:-5px;top:7px;width:8px;height:8px;border-radius:50%;background:var(--blue)}.timeline li:last-child{padding-bottom:0}.timeline span{display:block;font-size:13px;color:var(--muted)}.block{display:block}.space{margin-top:12px}.linkish{border:0;padding:2px 0;color:var(--blue);background:transparent;text-align:left}.toolbar-note{font-size:13px;color:var(--muted)}.visuallyhidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}[hidden]{display:none!important}summary{cursor:pointer;font-size:14px;color:var(--blue);font-weight:600}.hist{cursor:pointer}.hist:hover{background:var(--ice)}
+@media(max-width:1000px){.layout,.panelgrid{grid-template-columns:minmax(0,1.6fr) minmax(260px,1fr)}.top{gap:12px}.modeCol{display:none}.wrap{padding-top:20px}.stat{padding:0 14px}}@media(max-width:790px){.layout,.panelgrid{grid-template-columns:1fr}.top{flex-wrap:wrap;padding-top:9px;gap:0 15px}.top nav{order:3;width:100%;height:39px}.top nav button{padding:2px 9px 4px}.env{font-size:12px}.stats{grid-template-columns:repeat(2,1fr);gap:12px 0}.stat:nth-child(2){border:0}.heading{align-items:start}.heading .primary{white-space:nowrap}.wrap{padding-top:18px}.modeCol{display:table-cell}.stat b{font-size:23px}}@media(max-width:500px){.modeCol,.sizeCol{display:none}.groupMeta{display:block;margin:2px 0 0}.panelhead,.footer{padding:12px}.heading{flex-wrap:wrap}.panelhead{align-items:start}.tools{padding:10px}.tools input{flex-basis:100%}.tools select{max-width:48%}.detailBody,.pad{padding:14px}.mapping td,.mapping th{padding:7px}.mapping select{max-width:145px}.top{padding-inline:14px}.env{gap:5px}}
+.meter{display:flex;align-items:center;gap:8px;min-width:108px}.meter progress{width:88px;height:13px;accent-color:var(--blue)}.meter b{font-size:14px;font-variant-numeric:tabular-nums}.meter.overall progress{width:min(230px,35vw)}.progresshead{padding:14px 18px;background:var(--blue-bg)}.runhint{font-size:13px;color:var(--muted);margin-top:6px}.runerror{color:var(--amber)}
+
+/* Migration planning */
+#plan { max-width: 1320px; margin: 0 auto; scroll-margin-top: 20px; }
+.pill.good { color: var(--blue-dark); background: #d6e9ff; }
+#plan [hidden] { display: none !important; }
+#plan .heading, #plan .panelhead { flex-wrap: wrap; align-items: center; }
+#plan .panelhead > div:first-child { flex: 1 1 340px; }
+#plan h2 { font-size: 18px; line-height: 1.35; margin: 0; letter-spacing: -.3px; }
+#plan h3 { margin: 0; font-size: 15px; }
+#plan .pad { padding: 18px 20px; }
+#plan .meta { font-size: 13px; color: var(--muted); }
+#plan input:not([type=checkbox]):not([type=radio]), #plan select {
+  width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid var(--field-line);
+  border-radius: 6px; background: #fff; font: 14px var(--sans); min-height: 38px;
+}
+#plan input::placeholder { color: var(--muted); }
+#plan .field { font-size: 13px; min-width: min(200px,100%); gap: 6px; }
+#plan button { min-height: 38px; }
+#plan .linkBtn { border: 0; color: var(--blue); font-size: 13px; padding: 5px; background: transparent; }
+#plan .linkBtn:hover, #plan summary:hover { text-decoration: underline; }
+.planStack, .runFields { display: grid; gap: 16px; grid-template-columns: minmax(0,1fr); }
+.planHelp { font-size: 14px; line-height: 1.5; margin: 4px 0 0; color: var(--muted); }
+.inlineActions, .inventoryActions, .filterline, .reviewbar, .runAction, .editbar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.inventoryActions, .reviewbar, .runAction { justify-content: space-between; }
+.inventoryActions { padding: 10px 16px; font-size: 14px; border-top: 1px solid var(--line); }
+#plan .editbar { padding: 15px 20px; background: var(--blue-bg); align-items: end; gap: 18px; }
+.scope { line-height: 1.3; display: flex; flex-direction: column; padding: 0 12px 5px 0; color: var(--blue-dark); }
+.scope b { font-size: 18px; }
+.scope span { font-size: 13px; }
+#plan .filterline { padding: 12px 20px 0; }
+#plan .filterline input { max-width: 345px; flex: 1 1 240px; }
+#plan .filterline select, #plan .inlineActions select { width: auto; }
+#plan .filterline + .planHelp { padding: 4px 20px 12px; font-size: 13px; }
+#plan .tablewrap { max-height: 51vh; overflow: auto; }
+#plan th { position: sticky; top: 0; z-index: 1; padding: 10px 12px; }
+#plan td { vertical-align: top; overflow-wrap: anywhere; padding: 13px 12px; }
+#plan .mapTable td:nth-child(2) { min-width: 136px; }
+#plan .mapTable td:has(select), #plan .mapTable td:has(input[type=text]), #plan .mapTable td:has(input[list]) { width: 22%; min-width: 172px; }
+#plan .mapTable td.checkcell { vertical-align: middle; width: 36px; }
+#plan .mapTable tr:hover { background: #f8fbff; }
+#plan summary { cursor: pointer; color: var(--blue); font-weight: 600; font-size: 14px; }
+#plan details[open]>summary { margin-bottom: 10px; }
+#plan .keylist { max-width: 235px; font-size: 12px; margin-top: 3px; }
+#plan .keylist summary { font-size: 12px; }
+#plan .workload { padding: 13px 20px; display: grid; align-items: center; gap: 16px;
+  grid-template-columns: minmax(0,1fr) minmax(0,1fr) minmax(170px,22%); font-size: 14px; overflow-wrap: anywhere; }
+.workload + .workload, .runAction + .runAction { border-top: 1px solid var(--line); }
+.runAction + .runAction { padding-top: 14px; }
+.runAction>div { flex: 1 1 320px; }
+#plan .reviewbar { font-size: 14px; color: var(--muted); padding: 14px 18px; background: white;
+  border: 1px solid var(--line); border-radius: 10px; position: sticky; bottom: 10px;
+  box-shadow: 0 4px 14px #0b244912; z-index: 2; }
+.reviewbar span:not(.helpPair) { flex: 1 1 290px; }
+#plan .reviewbar button { padding: 10px 21px; }
+#plan .okline { margin: 0; color: var(--blue-dark); padding: 10px 20px; background: var(--ice); font-size: 14px; }
+.extraPlan>summary { padding: 14px 18px; }
+#plan .empty button { margin-top: 16px; }
+#plan .runFields > button { justify-self: start; }
+#plan .runFields p { margin: 0; }
+#plan .methodGrid {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(235px,100%),1fr));gap:12px}
+#plan .methodChoice,#plan .planCheck {display:flex;align-items:flex-start;gap:10px;cursor:pointer;font-size:15px}
+#plan .methodChoice {padding:15px;border:1px solid var(--field-line);border-radius:8px}
+#plan .methodChoice:has(:checked) {border-color:var(--blue);background:var(--ice);box-shadow:inset 0 0 0 1px var(--blue)}
+#plan .methodChoice:has(:disabled),#plan .planCheck:has(:disabled) {color:var(--muted);background:#f4f7fc;cursor:default}
+#plan .methodChoice .planHelp {display:block}
+#plan .methodChoice input,#plan .planCheck input {flex:none;width:17px;height:17px;margin:3px 0 0;accent-color:var(--blue)}
+#plan .impact {display:grid;grid-template-columns:minmax(120px,24%) 1fr;gap:12px 18px;font-size:15px}
+@media(max-width:650px){#plan .impact{grid-template-columns:1fr;gap:6px}}
+@media (max-width: 900px) {
+  #plan .mapTable thead { display: block; }
+  #plan .mapTable thead tr { display: flex; background: #f2f6fc; }
+  #plan .mapTable thead th:not(.checkcell) { display: none; }
+  #plan .mapTable thead .checkcell { display: flex; align-items: center; gap: 5px; border: 0; }
+  #plan .mapTable thead .checkcell::after { content: "Check all visible"; }
+  #plan .mapTable tbody, #plan .mapTable { display: block; }
+  #plan .mapTable tbody tr { display: grid; grid-template-columns: 1fr 1fr; align-items: center;
+    padding: 12px 14px; gap: 8px 12px; border-top: 1px solid var(--line); }
+  #plan .mapTable tbody tr td { padding: 0; border: 0; width: auto; min-width: 0; }
+  #plan .mapTable .checkcell { grid-area: 1/1; }
+  #plan .mapTable tbody tr td:last-child:has(button) { grid-area: 1/2; text-align: right; }
+  #plan .mapTable td:has(select)::before, #plan .mapTable td:has(input[list])::before {
+    content: "Target StorageClass"; display: block; font-size: 12px; margin-bottom: 4px; color: var(--muted); }
+  #plan .mapTable td:has(input[list])::before { content: "Destination PVC"; }
+  #plan .mapTable td:has(select) { grid-area: 4/1; }
+  #plan .mapTable td:has(input[list]) { grid-area: 4/2; }
+  #plan .workload { grid-template-columns: 1fr; gap: 6px; }
+}
+@media (max-width: 560px) {
+  #plan .editbar, #plan .inlineActions, #plan .reviewbar { gap: 8px; }
+  #plan .editbar .scope { width: 100%; flex-direction: row; align-items: baseline; gap: 6px; }
+  #plan .reviewbar { bottom: 0; }
+  #plan .mapTable td:has(select) { grid-area: 4/1/5/3; }
+  #plan .mapTable td:has(input[list]) { grid-area: 5/1/6/3; }
+}
+
+
+/* Operator console */
+[hidden] { display:none !important }
+.wrap, .top {max-width:1530px}
+.top .signOut {color:var(--ink);overflow-wrap:anywhere;max-width:100%}
+.env {overflow-wrap:anywhere; max-width:50%; line-height:1.3}
+#inventory .heading,#history .heading {align-items:center;flex-wrap:wrap;gap:14px;margin-bottom:18px}
+#inventory .tools {display:grid; grid-template-columns:minmax(140px,1.6fr) repeat(3,minmax(108px,1fr));gap:10px;padding:14px 18px}
+#inventory .tools>* {width:100%;min-width:0;min-height:38px}
+#inventory .layout {display:grid;grid-template-columns:minmax(0,1.9fr) minmax(315px,1fr);align-items:start;gap:20px}
+#inventory .layout>* {min-width:0}
+#inventory .card,#history .card,#plan .card {box-shadow:0 2px 4px #0b244905}
+#inventory .inventoryStats {display:flex;flex-wrap:wrap;gap:10px 24px;align-items:center;margin-bottom:20px;font-size:14px;color:var(--muted)}
+.inventoryStats b {font-size:18px;line-height:24px;color:var(--ink);margin-right:2px;font-variant-numeric:tabular-nums}
+.controllerInfo {position:relative; margin-left:auto;font-size:13px}
+.controllerInfo>summary {list-style:none;font-weight:600;padding:5px 12px;border:1px solid #9ec1ee;border-radius:16px;background:var(--blue-bg);color:var(--blue-dark)}
+.controllerInfo i {display:inline-block;background:var(--blue);width:8px;height:8px;border-radius:50%;margin:0 7px 1px 0}
+.controllerInfo[open]>div {background:white;padding:16px;box-shadow:0 5px 25px #0b244930;border-radius:10px;border:1px solid var(--line);width:min(330px,80vw);position:absolute;z-index:4;right:0;top:38px;overflow-wrap:anywhere}
+.controllerInfo.needsAttention>summary {color:#754615;background:#fcf1da;border-color:#edce97}
+.controllerInfo.needsAttention i {background:#b77725}
+#inventory .inventoryActions {background:var(--ice); padding:12px 18px; gap:10px}
+#inventory #liveRows .inlineActions {margin-left:auto}
+#inventory .clearSelection {border-color:transparent;background:transparent;color:var(--blue-dark);padding:7px 6px;font-size:13px}
+#inventory #liveRows tr.group>td {background:#f4f7fc}
+#inventory .group button {margin:0 0 0 8px; border:0;background:transparent;font-size:13px;color:#155ac0;padding:5px}
+#inventory .group button:hover,.openRun:hover,#inventory .clearSelection:hover {text-decoration:underline}
+#inventory td {overflow-wrap:anywhere}
+#inventory .groupTitle {overflow-wrap:anywhere}
+#inventory tr.current {box-shadow:inset 3px 0 var(--blue)}
+#inventory .claim-name {overflow-wrap:anywhere;text-align:left;white-space:normal}
+#inventory .claim-name:hover {text-decoration:underline}
+#inventory #liveDetails {scroll-margin:20px}
+#inventory .detailHead {background:var(--blue-bg)}
+#inventory .detailHead h2 {font-family:var(--mono);letter-spacing:0;overflow-wrap:anywhere}
+#inventory .detailBody>details {padding:12px 0}
+#inventory #liveDetails .field {display:grid;gap:4px;margin-bottom:10px}
+#inventory #liveDetails input,#inventory #liveDetails select {min-width:0;max-width:100%}
+#inventory .detailBody code, #plan code, #history td {overflow-wrap:anywhere}
+#inventory .detailBody {min-width:0}
+#inventory .details dd {min-width:0;overflow-wrap:anywhere}
+#plan .prepareBatch {display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:16px;background:var(--ice);border-radius:8px}
+#plan .prepareBatch p {margin:0;flex:1 1 100%;font-size:14px}
+#plan .prepareBatch button[data-prepare] {border-color:#3e7dcc;color:var(--blue-dark)}
+#plan .prepareBatch button:hover {background:#d6e9ff}
+#plan .runFields details>summary {padding:4px 0}
+#plan .runFields p {margin:0}
+#plan #savedResults .card {box-shadow:none}
+#plan #manageSaved button {min-width:145px}
+#history .empty h2 {font-size:19px}
+#history .runTable td {vertical-align:middle;padding:16px}
+#history .runTable td:last-child {text-align:right}
+#history .runTable .openRun {color:var(--blue)}
+@media(max-width:1180px){#inventory .tools {grid-template-columns:repeat(3,minmax(0,1fr))}
+ #inventory .tools input {grid-column:1/-1}}
+@media(max-width:980px){
+ #inventory .layout {grid-template-columns:minmax(0,1fr)}
+ #inventory .inventoryStats {gap:9px 17px}
+ #inventory .inventoryStats b {font-size:16px}
+ #history .runTable td {padding:10px}
+ #inventory .inventoryActions {padding:10px 12px}
+}
+@media(max-width:680px){
+ #inventory .inventoryStats {font-size:13px;gap:8px 15px}
+ .env {max-width:60%;font-size:11px}
+ #history .runTable thead {display:none}
+ #history .runTable tr {display:grid;grid-template-columns:1fr 1fr;gap:8px 12px;padding:16px;border-bottom:1px solid var(--line)}
+ #history .runTable td {padding:0;text-align:left;border:0}
+ #history .runTable td:last-child {grid-row:1/3;grid-column:2}
+ #inventory .tools {padding:12px;gap:7px}
+ #inventory .tools select {padding-left:7px;font-size:13px}
+}
+@media(max-width:560px){
+ #inventory .inventoryStats {gap:9px 22px}
+ #inventory .inventoryStats>div {width:42%}
+ .controllerInfo {margin-left:0}
+ .controllerInfo[open]>div {left:0}
+ #inventory #liveRows .inlineActions {width:100%;justify-content:space-between}
+ #inventory #liveRows table {min-width:0}
+ #inventory #liveRows thead {display:none}
+ #inventory #liveRows tr {display:grid;grid-template-columns:28px 1fr 68px 68px;gap:6px;align-items:center;padding:12px;border-bottom:1px solid var(--line)}
+ #inventory #liveRows td {padding:0;border:0}
+ #inventory #liveRows tr.group {display:block;background:#f4f7fc;padding:9px 12px}
+ #inventory #liveRows tr:not(.group) td:nth-child(3){grid-column:2;grid-row:2;font-size:12px;color:var(--muted)}
+ #inventory #liveRows tr:not(.group) td:nth-child(6){grid-column:3/5;grid-row:2}
+}
+
+
+/* Short instructions stay visible beside the decision that needs them. */
+.guideIntro {margin:0 0 16px;color:#10396d;max-width:72ch;font-size:14px}
+.guideIntro summary {color:var(--blue-dark);font-weight:650;cursor:pointer}
+.guideIntro p {margin:6px 0}
+#plan .nextStep {margin:4px 0 16px;background:var(--ice);color:#10396d;border:1px solid #9ec1ee;border-left:4px solid var(--blue);border-radius:8px;padding:14px 16px;overflow-wrap:anywhere}
+#plan .nextStep h3 {font-size:17px}
+#plan .nextStep p {margin:5px 0;font-size:15px;max-width:82ch}
+#plan .nextStep a {color:var(--blue);font-size:14px;font-weight:650}
+#plan button:target,#plan #timeSettings:target {scroll-margin:80px;outline:3px solid #3e7dcc;outline-offset:3px}
+#plan #savedResults .progresshead {padding:16px}
+#plan #savedResults .progresshead .flex {flex-wrap:wrap}
+#plan #savedResults .progresshead .meter {max-width:100%}
+#plan #manageSaved .runAction button {background:var(--blue);border-color:var(--blue);color:white}
+#plan .runAction button:disabled {opacity:.58}
+#plan #manageSaved #refreshWarm {background:white;border:1px solid var(--line);color:var(--blue-dark)}
+#plan .runFields details .helpPair:has(.field) {margin:9px 0}
+#plan #runAdvice:empty {display:none}
+#plan,#plan #runAdvice {scroll-margin-top:84px}
+/* Contextual help. Keep text labels and native form controls independently usable. */
+.helpPair {display:inline-flex;align-items:center;min-width:0;max-width:100%;gap:3px;vertical-align:middle}
+.helpPair:has(> [hidden]) {display:none}
+.helpPair:has(> label.field) {display:flex;flex:1 1 190px;align-items:flex-end;min-width:min(190px,100%)}
+.helpPair:has(> label.field) > .helpDot {margin-bottom:6px}
+.helpPair:has(> label.planCheck,> label.methodChoice,> label.radio) {display:flex;align-items:flex-start}
+#plan .helpPair > .field,#inventory .helpPair > .field,.helpPair > .methodChoice,.helpPair > .planCheck {min-width:0;flex:1}
+#plan .helpPair > .planCheck {flex:0 1 auto}
+#plan .helpPair > .methodChoice {padding-right:36px}
+#plan .helpPair:has(> .methodChoice) {position:relative;align-items:stretch}
+#plan .methodChoice + .helpDot {position:absolute;top:9px;right:8px}
+#plan .helpPair:has(> #planMode,> #bulkProfile) {flex:0 1 176px}
+#plan .helpPair:has(> #planFilter) {flex:1 1 220px;max-width:370px}
+#plan .helpPair > :is(input,select,textarea),#inventory .tools .helpPair > :is(input,select) {min-width:0;flex:1;width:0;max-width:none}
+#inventory .tools .helpPair > :is(input,select) {min-height:38px}
+#inventory #liveDetails .helpPair > .field {margin-bottom:0}
+#inventory #liveDetails .helpPair:has(label) {margin-bottom:10px}
+#inventory .details,#plan .details {grid-template-columns:fit-content(49%) minmax(0,1fr);align-items:baseline}
+#inventory .details dt,#plan .details dt {overflow-wrap:anywhere}
+.helpPair > input[type=checkbox] {flex:none!important;width:auto!important}
+#plan .mapTable td .helpPair:has(select,input[list]),.workload > .helpPair {display:flex}
+#plan .editbar .scope {display:block}
+#plan .editbar .scope b {display:block}
+#plan .mapTable td.checkcell,#inventory td.checkcell {white-space:nowrap}
+#inventory th,#history th,#plan th {white-space:normal}
+#inventory .group .helpAction {margin-left:2px}
+#plan .runFields > .helpAction {justify-self:start}
+.helpAction > button:not(.helpDot) {min-width:0;max-width:100%;white-space:normal}
+body button.helpDot,#inventory button.helpDot,#history button.helpDot,#plan button.helpDot,#plan #manageSaved button.helpDot {
+  position:relative;box-sizing:border-box;display:inline-grid;place-items:center;vertical-align:middle;flex:none;
+  width:24px;height:24px;min-width:24px;min-height:24px;padding:0;margin:0 0 0 3px;
+  border:0;border-radius:50%;color:var(--blue-dark);background:transparent;cursor:help;
+  font:700 12px/1 var(--sans);letter-spacing:0;text-decoration:none;box-shadow:none;
+}
+.helpDot::after {content:"";position:absolute;pointer-events:none;width:16px;height:16px;border-radius:50%;border:1.4px solid currentColor;opacity:.73}
+.helpPair .helpDot {margin-left:0!important}
+body .mast button:focus-visible,#helpDialog header button:focus-visible {outline-color:#94d0ff}
+body .top button.helpDot {background:#ffffff14;color:#e2f2ff;width:32px;height:32px;margin-left:0;font-size:15px}
+.top .helpDot::after {width:21px;height:21px}
+body button.helpDot:hover,#inventory button.helpDot:hover,#history button.helpDot:hover,#plan button.helpDot:hover,#plan #manageSaved button.helpDot:hover {background:var(--blue);color:white}
+button.helpDot:focus-visible,#helpDialog :focus-visible {outline:3px solid var(--blue);outline-offset:2px}
+#helpDialog {box-sizing:border-box;padding:0;color:var(--ink);width:min(550px,calc(100vw - 24px));max-width:none;
+  max-height:min(88dvh,810px);border:0;border-radius:16px;box-shadow:0 16px 72px #03152f52;background:white;overflow:hidden}
+#helpDialog[open] {display:flex;flex-direction:column}
+#helpDialog::backdrop {background:#061d3fa6}
+body:has(#helpDialog[open]) {overflow:hidden}
+#helpDialog header {display:flex;align-items:center;justify-content:space-between;background:var(--nav);color:white;padding:13px 22px}
+#helpDialog header strong {display:flex;align-items:center;gap:10px;font-size:17px}
+#helpDialog header strong span {display:grid;place-items:center;width:24px;height:24px;border:1.5px solid #8cc9ff;color:#cfeaff;border-radius:50%;font-size:15px}
+#helpDialog .helpClose {border-color:#ffffff52;color:white;background:transparent;display:flex;align-items:center;gap:9px;padding:6px 10px}
+#helpDialog .helpClose span {font-size:21px;line-height:1}
+#helpDialog .helpClose:hover {background:#ffffff21}
+.helpTools {padding:16px 22px 13px;background:var(--ice);border-bottom:1px solid var(--line)}
+.helpTools div {display:flex;flex-wrap:wrap;gap:7px;margin-top:10px}
+.helpTools input {width:100%;min-width:0;border:1px solid var(--field-line);border-radius:8px;background:white;padding:9px 12px;font-size:15px}
+.helpTools button,.helpMatches button {font-size:13px;padding:6px 10px;color:var(--blue-dark);border-color:#9ec1ee}
+.helpTools button:is([aria-pressed=true],:hover),.helpMatches button:hover {background:#d6e9ff;color:#10396d}
+.helpBody {padding:22px 24px 24px;overflow-y:auto;overscroll-behavior:contain;overflow-wrap:anywhere;font-size:15px;line-height:1.55}
+.helpBody h2 {font-size:22px;line-height:1.22;letter-spacing:-.4px;margin:0}
+.helpBody h3 {margin:18px 0 0;font-size:15px;color:var(--blue-dark)}
+.helpBody p {margin:7px 0 0}
+.helpBody aside {margin-top:19px;padding:13px 16px 15px;border-radius:8px;background:#fcf6e8;border-left:3px solid #dba654;color:#60451a}
+.helpBody aside h3 {color:inherit;margin:0}
+.helpRelated:not(:empty) {display:flex;gap:8px;flex-wrap:wrap;margin-top:17px}
+.helpRelated button {font-size:13px;text-align:left;padding:7px 10px;color:var(--blue-dark);border-color:#9ec1ee}
+.helpRelated button:hover {background:var(--blue-bg)}
+.helpMatches button {display:block;text-align:left;margin-top:10px;width:100%;font-size:15px;padding:10px}
+@media(max-width:1180px){
+ #inventory .tools .helpPair:has(input) {grid-column:1/-1}
+ .top {flex-wrap:wrap;gap:9px 14px}
+}
+@media(max-width:680px){
+ #inventory .tools {grid-template-columns:repeat(2,minmax(0,1fr))}
+ #inventory .tools .helpPair:has(#liveScope) {grid-column:1/-1}
+ .top .env {max-width:46%;overflow-wrap:anywhere}
+ .top nav {order:4;flex-basis:100%;justify-content:space-between}
+ .top nav button {padding:6px 4px;font-size:13px}
+ #helpDialog header,.helpTools,.helpBody {padding:13px 15px}
+ .helpTools button {font-size:12px;padding:6px}
+}
+@media(max-width:560px){
+ #inventory #liveRows tr {grid-template-columns:48px minmax(0,1fr) 66px 55px}
+ #inventory #liveRows tr:not(.group) td:nth-child(2){grid-column:2}
+ #inventory #liveRows .checkcell .helpPair {gap:0}
+ #inventory .inventoryStats>div {width:46%}
+}
+@media(max-height:500px){
+ #helpDialog {overflow-y:auto;display:block}
+ #helpDialog:not([open]) {display:none}
+ .helpBody {overflow:visible}
+}
+.smbRun{border:1px solid #abc7ea;border-left:4px solid #2364b7;border-radius:12px;margin:14px 0;padding:clamp(12px,2vw,22px);background:#f6faff;color:#142f52;overflow-wrap:anywhere;container-type:inline-size}
+.smbTitle,.smbSteps{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.smbTitle{justify-content:space-between}.smbTitle h3{margin:0}
+.smbRun .details{grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);margin-block:12px}
+.smbSteps{list-style:none;padding:0;align-items:stretch}
+.smbSteps li{flex:1 1 145px;background:#e2edfa;padding:9px 12px;border-radius:8px;font-size:14px;font-weight:600}
+.smbSteps [aria-current]{background:#164b93;color:white}
+.smbProof{border-block:1px solid #b6d0f3;padding:10px 0}
+.smbRun button{white-space:normal;max-width:100%}
+</style>
+</head>
+<body data-runtime="preview">
+<header class="mast"><div class="top"><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i></span>k8ator</div><nav aria-label="Workspace"><button data-view="inventory">Inventory</button><button data-view="plan">Migration plan</button><button data-view="history">Run history</button></nav><div class="env">sample-cluster <span class="demo">Simulated cluster</span></div></div></header>
+<main class="wrap"><section id="inventory"></section><section id="plan" hidden></section><section id="history" hidden></section></main><div id="announce" class="visuallyhidden" role="status"></div>
+<script src="/progress-ui.js"></script>
+<script src="../k8ator/help.js"></script>
+<script>
+'use strict';
+// This file also runs standalone. Keep example claims and simulated actions separate from
+// the server-backed inventory and submission handlers in live.js.
+const served=document.body.dataset.runtime==='server';
+const claims=[
+ {id:'mysql-data',ns:'orders',owner:'StatefulSet/mysql',size:80,mode:'Filesystem',access:'RWO',sc:'standard-ssd',pv:'pv-orders-data',mount:'/var/lib/mysql',pods:[['mysql-0','StatefulSet/mysql','worker-02']],labels:[['app.kubernetes.io/name','mysql'],['app.kubernetes.io/managed-by','Helm']],annotations:[['meta.helm.sh/release-name','orders-db']],driver:'disk.csi.example.invalid'},
+ {id:'mysql-binlog',ns:'orders',owner:'StatefulSet/mysql',size:20,mode:'Filesystem',access:'RWO',sc:'standard-ssd',pv:'pv-orders-binlog',mount:'/var/log/mysql',pods:[['mysql-0','StatefulSet/mysql','worker-02']],labels:[['app.kubernetes.io/name','mysql']],annotations:[],driver:'disk.csi.example.invalid'},
+ {id:'ledger-device',ns:'finance',owner:'StatefulSet/ledger',size:160,mode:'Block',access:'RWOP',sc:'standard-ssd',pv:'pv-ledger-device',mount:'/dev/ledger',pods:[['ledger-0','StatefulSet/ledger','worker-03']],labels:[['app','ledger']],annotations:[],driver:'disk.csi.example.invalid',risk:'Raw block · exclusive writer',reason:'The sample driver has no snapshot support for this RWOP device. A second mover pod cannot stage it while ledger-0 owns it. Plan a single-phase offline copy.'},
+ {id:'media-assets',ns:'media',owner:'Deployment/media-api',size:120,mode:'Filesystem',access:'RWX',sc:'shared-files',pv:'pv-media-assets',mount:'/srv/assets',pods:[['media-api-7f8c-p2x','Deployment/media-api','worker-01','ReplicaSet/media-api-7f8c'],['indexer-587d-f7k','Deployment/indexer','worker-03','ReplicaSet/indexer-587d']],labels:[['app.kubernetes.io/part-of','media']],annotations:[],driver:'files.csi.example.invalid',risk:'Shared writers',reason:'The API and indexer share this claim. Both owners must stop, and an operator must account for clients outside the cluster.'},
+ {id:'redis-store',ns:'cache',owner:'StatefulSet/redis',size:10,mode:'Filesystem',access:'RWO',sc:'standard-ssd',pv:'pv-cache-redis',mount:'/data',pods:[['redis-0','StatefulSet/redis','worker-01']],labels:[['app','redis']],annotations:[],driver:'disk.csi.example.invalid'}
+];
+const targets=c=>c.access==='RWX'?['shared-premium','shared-capacity']:['premium-ssd','capacity-ssd'];
+const selected=new Set(['mysql-data','mysql-binlog']);
+const dest=Object.fromEntries(claims.map(c=>[c.id,targets(c)[0]]));
+const cfg={mode:'staged',when:'now',at:'',stops:{}};
+const stopActions={manual:'External stop and restart',scale:'Scale parent to zero, then restore',evict:'Evict selected consumer pods',remove:'Delete selected consumer pods'};
+const runs=[];
+let view='inventory', active='mysql-data', search='', namespace='All namespaces', volumeMode='All modes', currentRun=null;
+const el=id=>document.getElementById(id);
+const selectedClaims=()=>claims.filter(c=>selected.has(c.id));
+const durationSize=items=>items.reduce((sum,c)=>sum+c.size,0);
+const unique=arr=>[...new Set(arr)];
+const owners=c=>unique(c.pods.map(p=>p[1]));
+const ownerKey=(c,o)=>c.ns+'/'+o;
+const selectedOwners=()=>unique(selectedClaims().flatMap(c=>owners(c).map(o=>ownerKey(c,o))));
+const title=v=>({inventory:'Storage inventory',plan:'Migration plan',history:'Run history'})[v];
+const esc=s=>String(s).replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[ch]);
+const chosen=(a,b)=>a===b?' selected':'';
+function announce(msg){el('announce').textContent=msg}
+function show(v){
+ view=v; document.title='k8ator · '+title(v);
+ for(const key of ['inventory','plan','history'])el(key).hidden=v!==key;
+ document.querySelectorAll('[data-view]').forEach(b=>{b.classList.toggle('active',b.dataset.view===v);if(b.dataset.view===v)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')});
+ if(v==='inventory')inventory(); if(v==='plan')plan(); if(v==='history')history();
+}
+function matches(c){
+ return (namespace==='All namespaces'||c.ns===namespace)&&(volumeMode==='All modes'||c.mode===volumeMode)&&[c.id,c.ns,c.sc,c.pv,...c.pods.flat()].join(' ').toLowerCase().includes(search.toLowerCase());
+}
+function inventory(){
+ el('inventory').innerHTML='<div class="heading"><div><h1>Storage inventory</h1><p class="sub">Inspect claims and the workloads that use them.</p></div><button id="reviewTop" class="primary" data-action="review"></button></div>'+
+ '<div class="stats">'+[[claims.length,'PVCs'],[durationSize(claims),'GiB provisioned'],[unique(claims.flatMap(c=>owners(c).map(o=>ownerKey(c,o)))).length,'Workload owners'],[claims.filter(c=>c.risk).length,'Claims to review']].map(([v,label],i)=>'<div class="stat '+(i===3?'warn':'')+'"><span>'+label+'</span><b>'+v+'</b></div>').join('')+'</div>'+
+ '<div class="layout"><article class="card"><div class="panelhead"><h2>Persistent volume claims</h2><button data-action="export">Export inventory</button></div>'+
+ '<div class="tools"><input id="find" type="search" aria-label="Search inventory" placeholder="Search PVC, PV or workload" value="'+esc(search)+'"><select id="namespace" aria-label="Filter by namespace">'+['All namespaces',...unique(claims.map(c=>c.ns))].map(n=>'<option'+chosen(n,namespace)+'>'+n+'</option>').join('')+'</select><select id="volumeMode" aria-label="Filter by volume mode">'+['All modes','Filesystem','Block'].map(m=>'<option'+chosen(m,volumeMode)+'>'+m+'</option>').join('')+'</select></div><div id="rows"></div><div id="selection" class="footer"></div></article><aside class="card" id="inspect" aria-label="Claim details"></aside></div>';
+ renderRows();inspect();
+}
+function renderRows(){
+ const shown=claims.filter(matches);
+ const groupKeys=unique(shown.flatMap(c=>owners(c).map(o=>ownerKey(c,o))));
+ const rows=groupKeys.map(key=>{
+   const [ns,kind,name]=key.split('/');
+   const items=shown.filter(c=>owners(c).some(o=>ownerKey(c,o)===key));
+   const all=claims.filter(c=>owners(c).some(o=>ownerKey(c,o)===key));
+   return '<tr class="group"><td class="checkcell"><input type="checkbox" data-owner="'+key+'" aria-label="Select all claims for '+key+'" '+(all.every(c=>selected.has(c.id))?'checked':'')+'></td><td colspan="5"><span class="groupTitle">'+name+'</span><span class="groupMeta">'+kind+' · '+ns+'</span></td></tr>'+
+   items.map(c=>'<tr class="'+(active===c.id?'current':'')+'"><td class="checkcell"><input type="checkbox" data-id="'+c.id+'" aria-label="Select '+c.id+' under '+name+'" '+(selected.has(c.id)?'checked':'')+'></td><td><button class="claim-name" data-inspect="'+c.id+'">'+c.id+'</button><div class="meta">'+c.sc+'</div></td><td>'+c.ns+'</td><td class="modeCol">'+c.mode+'<div class="meta">'+c.access+'</div></td><td class="sizeCol">'+c.size+' Gi</td><td><span class="pill '+(c.risk?'warn':'')+'">'+(c.risk?'Review':'Ready')+'</span></td></tr>').join('');
+ }).join('');
+ el('rows').innerHTML='<div class="tablewrap"><table><thead><tr><th class="checkcell"><span class="visuallyhidden">Select</span></th><th>Claim / class</th><th>Namespace</th><th class="modeCol">Mode</th><th class="sizeCol">Size</th><th>Preflight</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+(!rows?'<div class="empty">No claims match these filters.</div>':'');
+ document.querySelectorAll('[data-owner]').forEach(b=>{const ids=claims.filter(c=>owners(c).some(o=>ownerKey(c,o)===b.dataset.owner)); b.indeterminate=ids.some(c=>selected.has(c.id))&&!ids.every(c=>selected.has(c.id))});
+ el('selection').innerHTML='<strong>'+selected.size+' selected · '+durationSize(selectedClaims())+' Gi</strong><span class="toolbar-note">'+shown.length+' unique claims in view</span>';
+ el('reviewTop').textContent='Review plan ('+selected.size+')';el('reviewTop').disabled=!selected.size;
+}
+function inspect(){
+ const c=claims.find(c=>c.id===active);
+ const info=[['Bound PV',c.pv],['StorageClass',c.sc],['Volume mode',c.mode+' · '+c.access],['Requested / bound',c.size+' Gi / '+c.size+' Gi'],['CSI driver',c.driver],['Reclaim policy','Delete']];
+ const consumer=p=>'<div class="chain"><span>Owner</span><b>'+p[1]+'</b>'+(p[3]?'<span>Controller</span><b>'+p[3]+'</b>':'')+'<span>Pod</span><b>'+p[0]+'</b><span>Node</span><b>'+p[2]+'</b><span>'+(c.mode==='Block'?'Device':'Mount')+'</span><b>'+c.mount+'</b></div>';
+ el('inspect').innerHTML='<div class="detailHead"><div class="flex"><strong>Claim inspector</strong><span class="pill">Bound</span></div><h2>'+c.id+'</h2><div class="meta">Namespace <code>'+c.ns+'</code></div></div><div class="detailBody"><dl class="details">'+info.map(([k,v])=>'<dt>'+k+'</dt><dd>'+v+'</dd>').join('')+'</dl><div class="section"><h3>Consumers ('+c.pods.length+')</h3>'+c.pods.map(consumer).join('')+'</div>'+(c.risk?'<p class="note">'+c.reason+'</p>':'')+'<details class="section"><summary>Labels and annotations</summary>'+[...c.labels,...c.annotations].map(([k,v])=>'<div class="space"><code>'+k+'</code><br>'+v+'</div>').join('')+'</details></div>';
+}
+function selectionChanged(){renderRows();announce(selected.size+' claims selected')}
+function plan(){
+ const items=selectedClaims();
+ if(!items.length){el('plan').innerHTML='<div class="heading"><h1>Migration plan</h1></div><div class="card empty">Select one or more PVCs in the inventory.<p class="space"><button data-action="inventory">Open inventory</button></p></div>';return}
+ const own=selectedOwners();
+ const blockers=[];
+ if(cfg.mode==='staged'&&items.some(c=>c.mode==='Block'&&c.access==='RWOP'))blockers.push('ledger-device needs an offline single-phase copy on this simulated driver.');
+ const partial=claims.filter(c=>!selected.has(c.id)&&owners(c).some(o=>own.includes(ownerKey(c,o))));
+ const runningMode=cfg.mode==='staged'?'Staged migration':'Single-phase migration';
+ const rows=items.map(c=>'<tr><td><code>'+c.id+'</code><div class="meta">'+c.ns+' · '+c.size+' Gi</div></td><td>'+c.ns+'</td><td>'+c.sc+'</td><td><select aria-label="Destination class for '+c.id+'" data-dest="'+c.id+'">'+targets(c).map(t=>'<option'+chosen(t,dest[c.id])+'>'+t+'</option>').join('')+'</select></td></tr>').join('');
+ const card=(h,body)=>'<article class="card"><div class="panelhead"><h2>'+h+'</h2></div><div class="pad">'+body+'</div></article>';
+ const modeButton=(val,name,desc)=>'<label class="radio"><input type="radio" name="mode" value="'+val+'" '+(cfg.mode===val?'checked':'')+'><span><strong>'+name+'</strong><small>'+desc+'</small></span></label>';
+ const zone=Intl.DateTimeFormat().resolvedOptions().timeZone||'Browser local time';
+ const whenSelect='<div class="formrow"><label class="field">'+(cfg.mode==='staged'?'Final cutover':'Start migration')+'<select id="when"><option value="now"'+chosen('now',cfg.when)+'>'+(cfg.mode==='staged'?'When I choose':'Immediately')+'</option><option value="scheduled"'+chosen('scheduled',cfg.when)+'>At a scheduled time</option></select></label>'+(cfg.when==='scheduled'?'<label class="field">Date and time · '+esc(zone)+'<input id="at" type="datetime-local" value="'+esc(cfg.at)+'"></label>':'')+'</div>';
+ const impacts=own.map(key=>'<label class="field space">'+esc(key)+'<select data-stop="'+key+'">'+Object.entries(stopActions).map(([value,label])=>'<option value="'+value+'"'+chosen(value,cfg.stops[key]||'manual')+'>'+label+'</option>').join('')+'</select></label>').join('');
+ const podAction=own.some(key=>['evict','remove'].includes(cfg.stops[key]));
+ const perClaim=items.map((c,i)=>'<div class="'+(i?'section':'')+'"><strong class="mono">'+c.ns+'/'+c.id+'</strong><div class="binding"><div><small>Current PV</small><b>'+c.pv+'</b></div><div><small>Destination PV · example</small><b>'+c.pv+'-new</b></div></div><div class="meta">Final claim <code>'+c.id+'</code> · '+dest[c.id]+'</div></div>').join('');
+ el('plan').innerHTML='<div class="heading"><div><h1>Migration plan</h1><p class="sub">'+items.length+' PVCs · '+durationSize(items)+' Gi · '+own.length+' workload owner'+(own.length===1?'':'s')+'</p></div><button data-action="inventory">Edit selection</button></div><div class="panelgrid"><div class="stack">'+
+ '<article class="card"><div class="panelhead"><h2>StorageClass mapping</h2></div><div class="tablewrap"><table class="mapping"><thead><tr><th>Claim</th><th>Namespace</th><th>Source</th><th>Destination</th></tr></thead><tbody>'+rows+'</tbody></table></div></article>'+
+ card('Migration workflow','<fieldset><legend>Copy strategy</legend><div class="formrow">'+modeButton('staged','Staged','Seed now, refresh as needed, then cut over.')+modeButton('single','Single phase','Stop writers and copy once during the outage.')+'</div></fieldset><div class="section">'+whenSelect+'</div>')+
+ card('Workload actions','<p class="muted">Choose how each owner’s consumers will stop at cutover.</p>'+impacts+(podAction?'<p class="note">A controller can recreate a pod. Confirm its reconciliation is paused before the final cutover. Direct deletion bypasses eviction checks.</p>':'')+(partial.length?'<p class="note">Stopping these owners also interrupts unselected claims: '+partial.map(c=>c.id).join(', ')+'.</p>':'')+(items.some(c=>c.access==='RWX')?'<p class="note">Confirm writer exclusion for the shared export, including external clients.</p>':''))+'</div><div class="stack">'+
+ card('PVC flip preview',perClaim+'<p class="note info">Retain both PVs, finish verification, then recreate each original PVC name on its destination PV. Keep the source for recovery.</p><details class="section"><summary>Metadata changes</summary>'+items.map(c=>'<p class="space"><strong>'+c.id+'</strong><br>'+[...c.labels,...c.annotations].map(([k,v])=>'<code>'+k+'</code> = '+v).join('<br>')+'</p>').join('')+'<p class="space meta">Application labels and annotations are preserved. The PVC receives a new UID. Binding annotations come from the destination.</p></details>')+
+ card('Preview run',blockers.map(r=>'<p class="note">'+r+'</p>').join('')+'<p class="muted">'+runningMode+' · simulated data only.</p><p class="space"><button class="primary" data-action="start" '+(blockers.length?'disabled':'')+'>'+(cfg.mode==='staged'?'Simulate initial copy':cfg.when==='scheduled'?'Preview scheduled migration':'Preview single-phase cutover')+'</button></p><p id="planError" class="note" hidden></p>')+'</div></div>';
+}
+function start(){
+ const scheduled=cfg.when==='scheduled';
+ if(scheduled&&(!cfg.at||new Date(cfg.at).getTime()<=Date.now())){const box=el('planError');box.hidden=false;box.textContent='Choose a future date and time for this example.';return}
+ const data=selectedClaims();
+ currentRun={id:runs.length+1,claims:data.map(c=>({...c,target:dest[c.id]})),owners:selectedOwners().map(key=>({key,action:cfg.stops[key]||'manual'})),mode:cfg.mode,scheduled:scheduled?new Date(cfg.at).toISOString():null,passes:cfg.mode==='staged'?1:0,status:cfg.mode==='staged'?'Staged':scheduled?'Scheduled':'Awaiting cutover',events:[],fenced:false};
+ currentRun.events.push('Migration plan validated');
+ if(scheduled)currentRun.events.push('Cutover scheduled in the simulation');
+ runs.unshift(currentRun);if(cfg.mode==='staged')demoPass(currentRun,'Initial copy');show('history');
+}
+function history(){
+ const r=currentRun;
+ const list=runs.map(x=>'<tr class="'+(x===r?'current':'')+'"><td><button class="linkish" data-run="'+x.id+'">Migration '+x.id+'</button></td><td>'+x.claims.length+'</td><td>'+x.passes+'</td><td><span class="pill neutral">'+x.status+'</span></td></tr>').join('');
+ el('history').innerHTML='<div class="heading"><div><h1>Run history</h1><p class="sub">Simulated executions in this browser session.</p></div><button data-action="review">Return to plan</button></div>'+(!r?'<div class="card empty">Run a simulation from the migration plan to see its history.</div>':
+ '<div class="panelgrid"><div class="stack"><article class="card"><div class="panelhead"><h2>Executions</h2></div><table><thead><tr><th>Run</th><th>PVCs</th><th>Stage passes</th><th>Status</th></tr></thead><tbody>'+list+'</tbody></table></article>'+(r.progress?progressPanel({...r.progress,scheduled:r.scheduled,pendingFinal:r.status==='Staged'||r.status==='Awaiting cutover',restarted:r.restarted===true,attempt:r.attempt,cutover:r.cutover===true,status:r.progress.status==='Failed'?r.progress.status:r.status}):'')+'<article class="card"><div class="panelhead"><h2>Migration '+r.id+' · bindings</h2></div><div class="tablewrap"><table><thead><tr><th>Application PVC</th><th>Namespace</th><th>Current PV</th><th>Retained source</th></tr></thead><tbody>'+r.claims.map(c=>'<tr><td><code>'+c.id+'</code></td><td>'+c.ns+'</td><td><code>'+c.pv+(r.status==='Complete'?'-new':'')+'</code></td><td>'+(r.status==='Complete'?c.pv:'—')+'</td></tr>').join('')+'</tbody></table></div></article></div><aside class="card"><div class="panelhead"><h2>Execution timeline</h2><span class="pill">'+r.status+'</span></div><div class="pad">'+(r.scheduled?'<p class="note info">Scheduled for '+esc(new Date(r.scheduled).toLocaleString())+' ('+esc(r.scheduled)+'). The preview advances manually.</p>':'')+'<ol class="timeline">'+r.events.map(e=>'<li>'+esc(e)+'</li>').join('')+'</ol>'+(r.progress?.status==='Running'?'<p class="note info">Transfer in progress.</p>':r.cutover===true?'<p class="note info">The durable record proves cutover: the simulated workloads use their original claim names.</p>':
+ '<div class="section"><h3>Cutover actions</h3>'+r.owners.map(o=>'<p class="meta">'+esc(o.key)+' · '+stopActions[o.action]+'</p>').join('')+'<label class="radio space"><input type="checkbox" id="fence" '+(r.fenced?'checked':'')+'><span>Simulate confirmed writer exclusion for all selected claims.</span></label><div class="actionlist space">'+(r.mode==='staged'?'<button data-action="refresh">Simulate refresh</button>':'')+'<button class="primary" data-action="cutover" '+(r.fenced?'':'disabled')+'>Simulate final cutover</button></div></div>')+'</div></aside></div>');
+}
+function exportInventory(){
+ const rows=claims.filter(matches);const url=URL.createObjectURL(new Blob([JSON.stringify({cluster:'sample-cluster',simulated:true,claims:rows.map(c=>({...c,namespace:c.ns}))},null,2)],{type:'application/json'}));
+ const a=document.createElement('a');a.href=url;a.download='k8ator-demo-inventory.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+document.addEventListener('click',event=>{
+ if(served)return;
+ const b=event.target.closest('button');if(!b)return;
+ if(b.dataset.view){show(b.dataset.view);return}
+ if(b.dataset.inspect){active=b.dataset.inspect;renderRows();inspect();if(innerWidth<=790)el('inspect').scrollIntoView({behavior:'smooth',block:'start'});return}
+ if(b.dataset.run){currentRun=runs.find(r=>r.id===Number(b.dataset.run));history();return}
+ switch(b.dataset.action){
+  case 'review':show('plan');break;
+  case 'inventory':show('inventory');break;
+  case 'export':exportInventory();break;
+  case 'start':start();break;
+  case 'refresh':if(currentRun.progress?.status!=='Running'){currentRun.passes++;demoPass(currentRun,'Sync '+currentRun.passes);history()}break;
+  case 'cutover':if(currentRun.fenced&&currentRun.status!=='Complete'&&currentRun.progress?.status!=='Running'){demoPass(currentRun,'Final cutover');history()}break;
+ }
+});
+document.addEventListener('input',event=>{if(served)return;const t=event.target;if(t.id==='find'){search=t.value;renderRows()}if(t.id==='at')cfg.at=t.value});
+document.addEventListener('change',event=>{
+ if(served)return;
+ const t=event.target;
+ if(t.dataset.id){if(t.checked)selected.add(t.dataset.id);else selected.delete(t.dataset.id);selectionChanged();return}
+ if(t.dataset.owner){for(const c of claims.filter(c=>owners(c).some(o=>ownerKey(c,o)===t.dataset.owner))){if(t.checked)selected.add(c.id);else selected.delete(c.id)}selectionChanged();return}
+ if(t.id==='namespace'){namespace=t.value;renderRows();return}
+ if(t.id==='volumeMode'){volumeMode=t.value;renderRows();return}
+ if(t.name==='mode'){cfg.mode=t.value;plan();return}
+ if(t.id==='when'){cfg.when=t.value;plan();return}
+ if(t.dataset.dest){dest[t.dataset.dest]=t.value;plan();return}
+ if(t.dataset.stop){cfg.stops[t.dataset.stop]=t.value;plan();return}
+ if(t.id==='fence'){currentRun.fenced=t.checked;history()}
+});
+function bytes(value){
+ if(!Number.isFinite(value))return '—';
+ const units=['B','KiB','MiB','GiB','TiB','PiB'];let i=0;
+ while(value>=1024&&i<units.length-1){value/=1024;i++}
+ return (i?value.toFixed(1):value.toFixed(0))+' '+units[i];
+}
+function demoPass(run,operation){
+ run.status=operation;run.fenced=false;
+ const rows=run.claims.map(c=>({namespace:c.ns,name:c.id,total:null,done:0,phase:'Scanning'}));
+ run.progress={operation,claims:rows,status:'Running'};
+ let tick=0;
+ const clock=setInterval(()=>{
+   tick++;
+   rows.forEach((row,i)=>{
+     row.total=run.claims[i].size*2*1024**3;
+     row.done=Math.min(row.total,Math.floor(row.total*tick/(10+i*3)));
+     row.phase=row.done===row.total?'Verified':row.done>=row.total/2?'Verifying':'Copying';
+   });
+   if(rows.every(row=>row.phase==='Verified')){
+     clearInterval(clock);run.progress.status='Complete';
+     run.status=operation==='Final cutover'?'Complete':'Staged';
+     run.cutover=operation==='Final cutover';
+     run.events.push(operation+' completed and verified');
+     if(run.cutover===true)run.events.push('Simulation recorded a cutover. Bytes alone do not prove it.');
+   }
+   if(view==='history'&&currentRun===run)history();
+ },500);
+}
+if(served){
+ document.querySelector('.env').textContent='Connecting…';
+ document.querySelector('nav [data-view="plan"]').hidden=true;
+ const app=document.createElement('script');app.src='/live.js';document.head.append(app);
+}else{show('inventory')}
+
+</script>
+</body>
+</html>

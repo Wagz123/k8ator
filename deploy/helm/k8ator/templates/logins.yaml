@@ -1,0 +1,30 @@
+{{- if .Values.consoleUsers }}
+{{- if not (kindIs "slice" .Values.consoleUsers) }}{{ fail "consoleUsers must be a list" }}{{ end }}
+{{- if ne (len .Values.consoleUsers) (len (uniq .Values.consoleUsers)) }}{{ fail "Each console login must be unique" }}{{ end }}
+{{- range $user := .Values.consoleUsers }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]{0,47}[a-z0-9])?$" $user) }}{{ fail "Console login must be a DNS label up to 49 characters" }}{{ end }}
+{{- if not (has (dict "kind" "User" "name" $user) $.Values.operators) }}{{ fail "Each console login needs a matching User in operators" }}{{ end }}
+{{- $account := printf "k8ator-login-%s" $user }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: {{ $account }}, namespace: {{ $.Release.Namespace }}}
+automountServiceAccountToken: false
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: {{ $account }}, namespace: {{ $.Release.Namespace }}}
+rules:
+- apiGroups: [""]
+  resources: [serviceaccounts/token]
+  resourceNames: [{{ $account }}]
+  verbs: [create]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: {{ $account }}, namespace: {{ $.Release.Namespace }}}
+subjects:
+- {apiGroup: rbac.authorization.k8s.io, kind: User, name: {{ $user }}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ $account }}}
+{{- end }}
+{{- end }}

@@ -1,0 +1,14 @@
+{{- $approved := .Values.rawDeviceOwnerNamespaces }}
+{{- if not (kindIs "slice" $approved) }}{{ fail "rawDeviceOwnerNamespaces must be a list" }}{{ end }}
+{{- if ne (len $approved) (len (uniq $approved)) }}{{ fail "rawDeviceOwnerNamespaces must be unique" }}{{ end }}
+{{- if and $approved (or (eq .Values.probeWorkerServiceAccount "k8ator-device-owner") (eq .Values.fileWorkerServiceAccount "k8ator-device-owner")) }}{{ fail "Keep the raw device account separate from other worker accounts" }}{{ end }}
+{{- range $approved }}
+{{- if not (has . $.Values.watchNamespaces) }}{{ fail "rawDeviceOwnerNamespaces must be watched" }}{{ end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: k8ator-device-owner
+  namespace: {{ . | quote }}
+automountServiceAccountToken: false
+{{- end }}

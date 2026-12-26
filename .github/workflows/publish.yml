@@ -1,0 +1,102 @@
+name: Publish verified 0.2.0 artifacts
+on:
+  workflow_dispatch:
+    inputs:
+      checksums:
+        description: SHA-256 of the reviewed SHA256SUMS release asset
+        type: string
+        required: true
+      release_id:
+        description: Numeric GitHub draft release ID
+        required: true
+        type: string
+permissions: {}
+concurrency: release-0-2-0
+jobs:
+  publish:
+    if: github.repository == 'Wagz123/k8ator' && github.actor == 'Wagz123' && github.triggering_actor == 'Wagz123' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      # Reading draft release assets requires push access to the repository.
+      contents: write
+      packages: write
+    steps:
+      - name: Fetch reviewed artifacts and verify all checksums
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RID: ${{ inputs.release_id }}
+          SUM: ${{ inputs.checksums }}
+        run: |
+          set -euo pipefail
+          [[ "$RID" =~ ^[0-9]+$ && "$SUM" =~ ^[a-f0-9]{64}$ ]]
+          api="repos/$GITHUB_REPOSITORY/releases"
+          gh api "$api/$RID" > "$RUNNER_TEMP/release.json"
+          jq -e --arg sha "$GITHUB_SHA" '.draft and .tag_name=="v0.2.0" and .target_commitish==$sha' "$RUNNER_TEMP/release.json"
+          jq -r '.assets[] | [.id,.name] | @tsv' "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/assets"
+          while read -r id file; do
+            [[ "$file" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]
+            gh api -H 'Accept: application/octet-stream' "$api/assets/$id" > "$file"
+          done < "$RUNNER_TEMP/assets"
+          echo "$SUM  SHA256SUMS" | sha256sum -c -
+          sha256sum --strict -c SHA256SUMS
+          for file in k8ator{,-smb}-0.2.0-{amd64,arm64}.tar.gz k8ator-coordinator-0.2.0-amd64.tar.gz k8ator-0.2.0.tgz; do
+            grep -Fqx "$(sha256sum "$file")" SHA256SUMS
+          done
+      - name: Prepare Helm and inspect chart
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --location https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz -o helm.tgz
+          echo 'ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd  helm.tgz' | sha256sum -c -
+          tar xzf helm.tgz linux-amd64/helm
+          linux-amd64/helm show chart k8ator-0.2.0.tgz
+          command -v skopeo || sudo apt-get update
+          command -v skopeo || sudo apt-get install -y skopeo
+      - name: Copy image archives and publish the chart
+        shell: bash
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export DOCKER_CONFIG="$RUNNER_TEMP/auth"
+          mkdir -m 700 "$DOCKER_CONFIG"
+          trap 'docker logout ghcr.io >/dev/null' EXIT
+          printf '%s' "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          unset TOKEN
+          for image in k8ator k8ator-smb k8ator-coordinator; do
+            repo="ghcr.io/wagz123/$image"
+            refs=()
+            for arch in amd64 arm64; do
+              tag=0.2.0-$arch
+              if [[ "$image" == k8ator-coordinator ]]; then
+                if [[ "$arch" == arm64 ]]; then continue; fi
+                tag=0.2.0
+              fi
+              gzip -dc "$image-0.2.0-$arch.tar.gz" > "$RUNNER_TEMP/image.tar"
+              src="docker-archive:$RUNNER_TEMP/image.tar"
+              [[ $(skopeo inspect --format '{{.Architecture}}' "$src") == "$arch" ]]
+              skopeo copy --authfile "$DOCKER_CONFIG/config.json" --digestfile "$RUNNER_TEMP/digest" "$src" "docker://$repo:$tag"
+              refs+=("$repo@$(cat "$RUNNER_TEMP/digest")")
+            done
+            if (( ${#refs[@]} > 1 )); then
+              docker buildx imagetools create -t "$repo:0.2.0" "${refs[@]}"
+            fi
+            docker buildx imagetools inspect "$repo:0.2.0" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          linux-amd64/helm push k8ator-0.2.0.tgz oci://ghcr.io/wagz123/charts --registry-config "$DOCKER_CONFIG/config.json"
+          # Confirm both platforms resolve, and compare the registry configs
+          # to the exact offline archives. OCI layer compression can differ.
+          for image in k8ator k8ator-smb k8ator-coordinator; do
+            for arch in amd64 arm64; do
+              if [[ "$image" == k8ator-coordinator && "$arch" == arm64 ]]; then continue; fi
+              ref="ghcr.io/wagz123/$image:0.2.0"
+              src="docker-archive:$image-0.2.0-$arch.tar.gz"
+              skopeo --override-arch "$arch" inspect --config "$src" > "$RUNNER_TEMP/offline"
+              skopeo --override-arch "$arch" inspect --authfile "$DOCKER_CONFIG/config.json" --config "docker://$ref" > "$RUNNER_TEMP/online"
+              cmp "$RUNNER_TEMP/offline" "$RUNNER_TEMP/online"
+            done
+          done
+          linux-amd64/helm pull oci://ghcr.io/wagz123/charts/k8ator --version 0.2.0 --destination "$RUNNER_TEMP" --registry-config "$DOCKER_CONFIG/config.json"
+          cmp k8ator-0.2.0.tgz "$RUNNER_TEMP/k8ator-0.2.0.tgz"

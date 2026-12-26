@@ -1,0 +1,49 @@
+name: Attest published 0.2.0 checksums
+on:
+  workflow_dispatch:
+    inputs:
+      checksums:
+        description: Expected SHA-256 of SHA256SUMS from the verified build
+        type: string
+        required: true
+permissions: {}
+jobs:
+  attest:
+    if: github.repository == 'Wagz123/k8ator' && !github.event.repository.private && github.ref == 'refs/tags/v0.2.0' && github.actor == 'Wagz123' && github.triggering_actor == 'Wagz123'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Verify the published release and collect OCI digests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SUM: ${{ inputs.checksums }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SUM" =~ ^[a-f0-9]{64}$ ]]
+          gh release download v0.2.0 --repo "$GITHUB_REPOSITORY"
+          echo "$SUM  SHA256SUMS" | sha256sum -c -
+          sha256sum --check --strict SHA256SUMS
+          sha256sum SHA256SUMS > subjects
+          cat SHA256SUMS >> subjects
+          for name in k8ator k8ator-smb k8ator-coordinator charts/k8ator; do
+            repo="wagz123/$name"
+            token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er .token)
+            echo "::add-mask::$token"
+            curl -fsS -H "Authorization: Bearer $token" \
+              -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
+              "https://ghcr.io/v2/$repo/manifests/0.2.0" -o "$RUNNER_TEMP/manifest"
+            printf '%s  ghcr.io/%s\n' "$(sha256sum "$RUNNER_TEMP/manifest" | cut -d' ' -f1)" "$repo" >> subjects
+          done
+          cat subjects >> "$GITHUB_STEP_SUMMARY"
+      # This job verifies a release built independently. Use a release predicate
+      # to avoid claiming that this runner compiled the binaries.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-checksums: subjects
+          predicate-type: https://github.com/Wagz123/k8ator/attestations/release/v1
+          predicate: '{"version":"0.2.0","source":"${{ github.sha }}","sha256sums":"${{ inputs.checksums }}"}'

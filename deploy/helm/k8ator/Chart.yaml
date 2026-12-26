@@ -1,0 +1,11 @@
+apiVersion: v2
+name: k8ator
+description: Kubernetes storage migration controller and local operator console
+version: 0.2.0
+appVersion: "0.2.0"
+home: https://k8ator.deduplicated.space
+sources:
+  - https://github.com/Wagz123/k8ator
+annotations:
+  licenses: MPL-2.0
+type: application

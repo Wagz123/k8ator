@@ -1,0 +1,1632 @@
+{
+  "version": "0.2.0",
+  "linux": [
+    "amd64",
+    "arm64"
+  ],
+  "os_packages": [
+    {
+      "package": "PQC-MLDSA",
+      "version": "1-r0",
+      "license_as_recorded": "NIST-PD",
+      "origin": "PQC-MLDSA",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/PQC-MLDSA.yaml",
+      "apk_sha256": {
+        "amd64": "4cc9bb90f35cf75eadcf6d0c46d118503d6ab2c2265b5dbc5e538ef9f99b6b49",
+        "arm64": "861b560f98a1d52f33ad5232704eb816e897a21cd17552a072494ef86bb1c356"
+      },
+      "scope": "standards metadata only"
+    },
+    {
+      "package": "PQC-MLKEM",
+      "version": "1-r0",
+      "license_as_recorded": "NIST-PD",
+      "origin": "PQC-MLKEM",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/PQC-MLKEM.yaml",
+      "apk_sha256": {
+        "amd64": "4af356a2fe847235d3ab565a3c0961b2b7f8707dddf5032f630c5f7de5281427",
+        "arm64": "6e72896200db178331c70d505d500f7a96f75b6009458e853b933f2662f25b06"
+      },
+      "scope": "standards metadata only"
+    },
+    {
+      "package": "PQC-RFC-10024",
+      "version": "1-r0",
+      "license_as_recorded": "LicenseRef-scancode-ietf",
+      "origin": "PQC-RFC-10024",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/PQC-RFC-10024.yaml",
+      "apk_sha256": {
+        "amd64": "e0e34222d7d12f3877321f01b8212942a3c7828c6ed7996efe4446daf7a3c1df",
+        "arm64": "82802cde7c68443a1733b391728b2712a454321b3496ac2852465d82101638e5"
+      },
+      "scope": "standards metadata only"
+    },
+    {
+      "package": "PQC-SLHDSA",
+      "version": "1-r0",
+      "license_as_recorded": "NIST-PD",
+      "origin": "PQC-SLHDSA",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/PQC-SLHDSA.yaml",
+      "apk_sha256": {
+        "amd64": "3d6d45c7b1b0b03d16744febffb88e754f20940e4f99e9f5bb8cdc6dbf913a25",
+        "arm64": "1cc1a6f1c5281774409058813c5ebaa34a5c865d8c85130b08ce256cf53f0a4f"
+      },
+      "scope": "standards metadata only"
+    },
+    {
+      "package": "ca-certificates-bundle",
+      "version": "20261118-r0",
+      "license_as_recorded": "MPL-2.0 AND MIT",
+      "origin": "ca-certificates",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/ca-certificates.yaml",
+      "apk_sha256": {
+        "amd64": "9f80b04ce76b30f83b890ed1d45700eaf1c236e046dddcee7df9d4d17806d7da",
+        "arm64": "d129bda3abea78dcd7d7b3fa7bc9a1873539a6493a55eb58baea07d49e6a4ab5"
+      },
+      "source_repository": "https://gitlab.alpinelinux.org/alpine/ca-certificates",
+      "source_commit": "2058424fda70ee478bcce872dcf141a0c5499ee0"
+    },
+    {
+      "package": "gdbm",
+      "version": "1.26-r10",
+      "license_as_recorded": "GPL-3.0-or-later",
+      "origin": "gdbm",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/gdbm.yaml",
+      "apk_sha256": {
+        "amd64": "b645403fdfe82cfa6ba393f787c233ec490a650d1ee203146863ab75e0409a59",
+        "arm64": "4a7a486d2e6cdeda4075091c6520e1800c352c9246ce26a88957b2c994a1e114"
+      },
+      "source_repository": "https://git.savannah.gnu.org/git/gdbm.git",
+      "source_commit": "8ca8f03ab6cc125139a395ec2d522aebb15f8060"
+    },
+    {
+      "package": "glibc-2.44",
+      "version": "2.44-r39",
+      "license_as_recorded": "LGPL-2.1-or-later",
+      "origin": "glibc-2.44",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/glibc-2.44.yaml",
+      "apk_sha256": {
+        "amd64": "a868916451f0e69851a35047c68504df33795a4d99db3c6c609132776570cf23",
+        "arm64": "a92e92c92b549fa839e80158771c3ffe04656e5d896dadc3b49b49bbed2ee139"
+      },
+      "source_repository": "https://gitlab.com/gnutools/glibc.git",
+      "source_commit": "21db70be62061aceded28ef1aa62606fde934463"
+    },
+    {
+      "package": "glibc-2.44-locale-posix",
+      "version": "2.44-r39",
+      "license_as_recorded": "LGPL-2.1-or-later",
+      "origin": "glibc-2.44",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/glibc-2.44.yaml",
+      "apk_sha256": {
+        "amd64": "fec5a10353912f1a9485f97ce3b213fd8287795db3c38c4017fe024603efcb00",
+        "arm64": "0e6e867c240f7efa9dc8c847e2c59dba2f8e9909f0abc03e11d007a78b87b759"
+      },
+      "source_repository": "https://gitlab.com/gnutools/glibc.git",
+      "source_commit": "21db70be62061aceded28ef1aa62606fde934463"
+    },
+    {
+      "package": "ld-linux-2.44",
+      "version": "2.44-r39",
+      "license_as_recorded": "LGPL-2.1-or-later",
+      "origin": "glibc-2.44",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/glibc-2.44.yaml",
+      "apk_sha256": {
+        "amd64": "f22193fa87ed3b555c911f85d237bff5bde4647df3c3db2a9b8b70782b3410f7",
+        "arm64": "9e31067be941cc65c82cd4e982eb9531d0df2d6348cc4bb079c89e9b927abac4"
+      },
+      "source_repository": "https://gitlab.com/gnutools/glibc.git",
+      "source_commit": "21db70be62061aceded28ef1aa62606fde934463"
+    },
+    {
+      "package": "libbrotlicommon1",
+      "version": "1.2.1-r4",
+      "license_as_recorded": "MIT",
+      "origin": "brotli",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/brotli.yaml",
+      "apk_sha256": {
+        "amd64": "62a2f8a4184ddeed18f0c2324dea8f5fa900f11d06bc90c308ad7d8e62b49fd6",
+        "arm64": "1b8f7de12ef47fde773f3c24f2ae0bf101136f948d6d9c8e44238f1a41978419"
+      },
+      "source_repository": "https://github.com/google/brotli.git",
+      "source_commit": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d"
+    },
+    {
+      "package": "libbrotlidec1",
+      "version": "1.2.1-r4",
+      "license_as_recorded": "MIT",
+      "origin": "brotli",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/brotli.yaml",
+      "apk_sha256": {
+        "amd64": "c5b35b2a4f600ea1f86dc7d2462d87ab1fab93b68972c4a6790ac81372e9f85a",
+        "arm64": "0fc7eefa9fb2a44d65c59e14b1a8212ec458471ff8e0beca92b3d1cbed1772ea"
+      },
+      "source_repository": "https://github.com/google/brotli.git",
+      "source_commit": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d"
+    },
+    {
+      "package": "libbrotlienc1",
+      "version": "1.2.1-r4",
+      "license_as_recorded": "MIT",
+      "origin": "brotli",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/brotli.yaml",
+      "apk_sha256": {
+        "amd64": "2f450864ebf33f1f363b7b288fdfab8782aac3466dc47236f53e2c9035f06e27",
+        "arm64": "4b23eb87602b858aa182e5be0ae2886d8fbe7e69200a9be21e8be1eff936d13a"
+      },
+      "source_repository": "https://github.com/google/brotli.git",
+      "source_commit": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d"
+    },
+    {
+      "package": "libbz2-1",
+      "version": "1.0.8-r31",
+      "license_as_recorded": "bzip2-1.0.6",
+      "origin": "bzip2",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/bzip2.yaml",
+      "apk_sha256": {
+        "amd64": "200ca1c772ea0e8fb5182a4cd2388576420829a7b10f40bda02f95d716066b3d",
+        "arm64": "5eb7ae0975cbc95e78e575b5519a4a8a53fd92f546026673c5d13b2f4b9c40b9"
+      },
+      "source_repository": "https://sourceware.org/git/bzip2.git",
+      "source_commit": "6a8690fc8d26c815e798c588f796eabe9d684cf0"
+    },
+    {
+      "package": "libexpat1",
+      "version": "2.11.0-r0",
+      "license_as_recorded": "MIT",
+      "origin": "expat",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/expat.yaml",
+      "apk_sha256": {
+        "amd64": "0a87d75ca3924135a664ab40f7ef20e190c79bb776e8d0cc92dd5a90790f9a94",
+        "arm64": "b5b21c3bb7ca0ddbf4b7228c64c2e95ef32b042c93d9e3d06385ad07780c07e7"
+      },
+      "source_repository": "https://github.com/libexpat/libexpat",
+      "source_commit": "bbdb35e85b68284cb20ad8876c56e9b80175babb"
+    },
+    {
+      "package": "libffi",
+      "version": "3.8.3-r0",
+      "license_as_recorded": "MIT",
+      "origin": "libffi",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/libffi.yaml",
+      "apk_sha256": {
+        "amd64": "4ad562ba5b9dbcd7b4305a0a38283004d4ab82d6c6b1d9691c13c835793b7b60",
+        "arm64": "c568617092b0e07bc18ccac4f8b358c968b80eb22282206dd8d2c6442866a447"
+      },
+      "source_repository": "https://github.com/libffi/libffi.git",
+      "source_commit": "0051b11c99779f8aa9ea912919c8421dea3e7a24"
+    },
+    {
+      "package": "libgcc",
+      "version": "16.2.0-r5",
+      "license_as_recorded": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "origin": "gcc",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/gcc.yaml",
+      "apk_sha256": {
+        "amd64": "7f1dccad3f1a722c83851447a0735c1607f2e06da2ce87c6e2e25ecd6af5daaa",
+        "arm64": "ac4848b1e78cde1965483954df7ab7e693532d183a80de258a798f93e5b933c4"
+      },
+      "source_repository": "https://gitlab.com/gnutools/gcc.git",
+      "source_commit": "78d4ac73dd391005b895a6148cd9831e28e1208b"
+    },
+    {
+      "package": "libstdc++",
+      "version": "16.2.0-r5",
+      "license_as_recorded": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "origin": "gcc",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/gcc.yaml",
+      "apk_sha256": {
+        "amd64": "31defc26ebea3368200bfbdcd782aa9bd1597812331213de6ef6bf55ebbebce7",
+        "arm64": "f8448ebb11ed88905201c1bace92b9d8bdf56fcb622459781841bd6370efae40"
+      },
+      "source_repository": "https://gitlab.com/gnutools/gcc.git",
+      "source_commit": "78d4ac73dd391005b895a6148cd9831e28e1208b"
+    },
+    {
+      "package": "libuuid",
+      "version": "2.42.4-r4",
+      "license_as_recorded": "GPL-3.0-or-later AND GPL-2.0-or-later AND GPL-2.0-only AND GPL-1.0-only AND LGPL-2.1-or-later AND BSD-1-Clause AND BSD-2-Clause AND BSD-3-Clause AND BSD-4-Clause-UC AND MIT AND CC-PDDC",
+      "origin": "util-linux",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/util-linux.yaml",
+      "apk_sha256": {
+        "amd64": "56e5fcabcfcfc837a1abd3ab4ed4de6bf95c663244b91720640de2ac9933a06f",
+        "arm64": "b9f697e743c8c14f9b78e5e3ff04d80ecde756ed4b5f0658e880e7d8c0b13b36"
+      },
+      "source_repository": "https://github.com/util-linux/util-linux",
+      "source_commit": "d76cbf8f13e65ff657344f7f6a90042cf755ba59"
+    },
+    {
+      "package": "mpdecimal",
+      "version": "4.0.1-r7",
+      "license_as_recorded": "BSD-2-Clause",
+      "origin": "mpdecimal",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/mpdecimal.yaml",
+      "apk_sha256": {
+        "amd64": "e9a82189202b0501ec32887989b128d379804385e96e200fc792224216138a30",
+        "arm64": "1f87c4fe04a5b7e0e6c4951cc1f76c8056452f93fafeac976202c6cde92348a9"
+      },
+      "source_archive": "https://www.bytereef.org/software/mpdecimal/releases/mpdecimal-4.0.1.tar.gz"
+    },
+    {
+      "package": "ncurses",
+      "version": "6.6.20261219-r0",
+      "license_as_recorded": "MIT",
+      "origin": "ncurses",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/ncurses.yaml",
+      "apk_sha256": {
+        "amd64": "88af5323c8b2656938208f5715c4411865f07b88844fd85b0799b5d219640439",
+        "arm64": "18f19f1b2a1196e85d6181b1b95cd8147949de954c7bf546dd42385f6fbb1f62"
+      },
+      "source_repository": "https://github.com/ThomasDickey/ncurses-snapshots",
+      "source_commit": "b902df798c610f1f05ac649f32ba247d0bd4e0bf"
+    },
+    {
+      "package": "ncurses-terminfo-base",
+      "version": "6.6.20261219-r0",
+      "license_as_recorded": "MIT",
+      "origin": "ncurses",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/ncurses.yaml",
+      "apk_sha256": {
+        "amd64": "dd7682ae78ca45cf3dc9bf011097b34862f8515a338ea72803a7f6810ba41e70",
+        "arm64": "e81a670a30d94dd6e54994ae8724461eae2da4d8ca0cc44e87a57d5746220493"
+      },
+      "source_repository": "https://github.com/ThomasDickey/ncurses-snapshots",
+      "source_commit": "b902df798c610f1f05ac649f32ba247d0bd4e0bf"
+    },
+    {
+      "package": "openssl-4.0",
+      "version": "4.0.5_git20261222-r0",
+      "license_as_recorded": "Apache-2.0",
+      "origin": "openssl-4.0",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/openssl-4.0.yaml",
+      "apk_sha256": {
+        "amd64": "798ec864d31ea108a5f316ba10d25539875f4e8ef129f226468837982cd4e8e0",
+        "arm64": "7dec10dbb30b8f9dcc053b386f54cd5c58df0738695638bc7aa9ff5a399d1aa1"
+      },
+      "source_repository": "https://github.com/openssl/openssl",
+      "source_commit": "62c81d693fae031553846867a6755918852fc641"
+    },
+    {
+      "package": "openssl-4.0-libcrypto",
+      "version": "4.0.5_git20261222-r0",
+      "license_as_recorded": "Apache-2.0",
+      "origin": "openssl-4.0",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/openssl-4.0.yaml",
+      "apk_sha256": {
+        "amd64": "84e6aa48bfb4714ac7350e9bdd93736e6505c0a008d5bb719e7db133eef0cfe3",
+        "arm64": "9901a106999cb762099306d3947e60857254de342478d75fcce227a026feee8c"
+      },
+      "source_repository": "https://github.com/openssl/openssl",
+      "source_commit": "62c81d693fae031553846867a6755918852fc641"
+    },
+    {
+      "package": "openssl-4.0-libssl",
+      "version": "4.0.5_git20261222-r0",
+      "license_as_recorded": "Apache-2.0",
+      "origin": "openssl-4.0",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/openssl-4.0.yaml",
+      "apk_sha256": {
+        "amd64": "440cb2e648f040e7d9e9fc4d4050fd23f207b4a13a7b4ac34d09110c2d1ba423",
+        "arm64": "0fdef75a42bb0b174aef401899840a4707af0fcdaf2f3ad884e2d5282ad752ca"
+      },
+      "source_repository": "https://github.com/openssl/openssl",
+      "source_commit": "62c81d693fae031553846867a6755918852fc641"
+    },
+    {
+      "package": "openssl-provider-legacy-allowed",
+      "version": "4.1.1-r1",
+      "license_as_recorded": "Apache-2.0",
+      "origin": "openssl-provider-legacy-allowed",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/openssl-provider-legacy-allowed.yaml",
+      "apk_sha256": {
+        "amd64": "5deb943511a062dcc6dcbf44629c72c42e659415b2712a6871001ea4f9d9716b",
+        "arm64": "0a3e764e9fa4d88cf218facec9db3a548711b054708a01abc3e54294cc0fed7d"
+      },
+      "source_repository": "https://github.com/openssl/openssl",
+      "source_commit": "e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39"
+    },
+    {
+      "package": "py3-pip-wheel",
+      "version": "26.3.1-r0",
+      "license_as_recorded": "MIT",
+      "origin": "py3-pip",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/py3-pip.yaml",
+      "apk_sha256": {
+        "amd64": "378e36aea0bc9b87ac4f7ec2d06b4603eb75bc8f974fbc75ffd0dd9d0b1ed6af",
+        "arm64": "dc3d9a372f43c8e9174643cef000707726e6a7c1c05b0908f59f00ed0d72c8c1"
+      },
+      "source_repository": "https://github.com/pypa/pip",
+      "source_commit": "b95c41a579e8dd1cbe06fd2ecd290599acd77d08",
+      "scope": "APK record retained. Wheel removed before final layer."
+    },
+    {
+      "package": "python-3.13",
+      "version": "3.13.18_git20261215-r0",
+      "license_as_recorded": "PSF-2.0",
+      "origin": "python-3.13",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/python-3.13.yaml",
+      "apk_sha256": {
+        "amd64": "3e1c4bda8ffd6fc6ad4eb2f069377a48036bb8d306fb54391e488f9f0b2f9317",
+        "arm64": "fd4c8903ca674d3850e56d834260751a858bc695535c7217ca5775ebc278b075"
+      },
+      "source_repository": "https://github.com/python/cpython",
+      "source_commit": "c710551691189c331c5e0f58b88195fcfb7f82ee"
+    },
+    {
+      "package": "python-3.13-base",
+      "version": "3.13.18_git20261215-r0",
+      "license_as_recorded": "PSF-2.0",
+      "origin": "python-3.13",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/python-3.13.yaml",
+      "apk_sha256": {
+        "amd64": "05bf2b3f7addaceb2560f678702928e411ba90e85828b5bc0634fd467a14fd31",
+        "arm64": "048b8ee4c3efd68f415ed1c44cd236e2fb0673a25444f7cb6d06134bc5b68b62"
+      },
+      "source_repository": "https://github.com/python/cpython",
+      "source_commit": "c710551691189c331c5e0f58b88195fcfb7f82ee"
+    },
+    {
+      "package": "readline",
+      "version": "8.3-r4",
+      "license_as_recorded": "GPL-3.0-or-later",
+      "origin": "readline",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/readline.yaml",
+      "apk_sha256": {
+        "amd64": "f9b0ba9e3be266abd15ea0572d5ac4e7c1680d2611309ec29913b8c09fee8348",
+        "arm64": "274112ad0bf8482603cdaf2084467e4db4f34456456219194e239276c964518c"
+      },
+      "source_repository": "https://git.savannah.gnu.org/git/readline.git",
+      "source_commit": "447b8290b3e2e2d117dc8e9cdb83b0dc6448a638"
+    },
+    {
+      "package": "sqlite-libs",
+      "version": "3.55.0-r0",
+      "license_as_recorded": "blessing",
+      "origin": "sqlite",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/sqlite.yaml",
+      "apk_sha256": {
+        "amd64": "85ca4d50b085b857b3aa7329624c728ce8b4d46d8c97c60486c1175b1d9713d5",
+        "arm64": "1fb860ad5ecab9212a8ea07a76222d240f7c09b790f21c4f57f6bae8fa3c00f1"
+      },
+      "override": "SQLite library replaced at build time. See sqlite in this inventory."
+    },
+    {
+      "package": "tzdata",
+      "version": "2026f-r1",
+      "license_as_recorded": "CC-PDDC",
+      "origin": "tzdata",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/tzdata.yaml",
+      "apk_sha256": {
+        "amd64": "c35efb61421c64a1ded54217177f876dd0a39af586ce7c349cf90e3ff8d8d674",
+        "arm64": "e80b6b92d5fd3339b2f936e25a49eb2fb72b057b08db7206013a3d889293fb5a"
+      },
+      "source_repository": "https://github.com/eggert/tz",
+      "source_commit": "a6cb1a1cebcc96269a02b25323c1a9424e3349a8"
+    },
+    {
+      "package": "wolfi-baselayout",
+      "version": "20230201-r31",
+      "license_as_recorded": "MIT",
+      "origin": "wolfi-baselayout",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/wolfi-baselayout.yaml",
+      "apk_sha256": {
+        "amd64": "fd26a08c81e3aa25b95540ef12e1418e5d60efaa561ceee378e840eb52d980f6",
+        "arm64": "c0952e61400170d6e9925d70be7d3c5161b266ac942818a992f71d94078c8571"
+      }
+    },
+    {
+      "package": "wolfi-openssl-cbom",
+      "version": "1-r0",
+      "license_as_recorded": "Apache-2.0",
+      "origin": "wolfi-openssl-cbom",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/wolfi-openssl-cbom.yaml",
+      "apk_sha256": {
+        "amd64": "805282ad70818669ca05f67ba12b3cde880025a940e6b3a07c43cfd20092c172",
+        "arm64": "f8c708bf850c0ee90f6c4a3e72af35d80ad2620c358c202d4fc6635859907f30"
+      }
+    },
+    {
+      "package": "xz",
+      "version": "5.8.5-r0",
+      "license_as_recorded": "GPL-3.0-or-later",
+      "origin": "xz",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/xz.yaml",
+      "apk_sha256": {
+        "amd64": "7ae9672ae2caa32d598d34dfa637b0bb8ba90f0bb699ccf967c27ba396ba5e07",
+        "arm64": "261baa9971dacb232982d336d73c06de7a3a41b294d3c320fbb409e9d5e6cd90"
+      },
+      "source_repository": "https://github.com/tukaani-project/xz",
+      "source_commit": "4ff438ec456af147cd881dc2e168c7d555ef5b51"
+    },
+    {
+      "package": "zlib",
+      "version": "1.4-r1",
+      "license_as_recorded": "MPL-2.0 AND MIT",
+      "origin": "zlib",
+      "recipe": "https://github.com/wolfi-dev/os/blob/9812ed65ea491bc5d4802eaa3d6aa74036108552/zlib.yaml",
+      "apk_sha256": {
+        "amd64": "92bbadcb9a65f2a959209bb6369ed17a9619db787152a01e15a43add04f351fd",
+        "arm64": "b6bd83aed59cbef50f550b48b9eb4be9de8069f9f8a018aeb33efcf8d0ae883e"
+      },
+      "source_repository": "https://github.com/madler/zlib",
+      "source_commit": "99623ef7097352da7993ba614161fd6a311e046e"
+    }
+  ],
+  "sqlite": {
+    "version": "3.55.0",
+    "url": "https://sqlite.org/2026/sqlite-amalgamation-3550000.zip",
+    "sha256": "c3408626159420e3096ff78825648787eb92e3e1250ecbae1ea096cfeb1fd782",
+    "license": "blessing"
+  },
+  "scanner": {
+    "go": "1.26.12",
+    "dependencies": "standard library only"
+  },
+  "smb_wheels": [
+    {
+      "name": "cffi",
+      "version": "2.1.1",
+      "license": "MIT-0",
+      "source": "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz",
+      "source_sha256": "dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be",
+      "wheel_sha256": {
+        "amd64": "a931079504ecc49efed7744c476a5c343a92fabf66dec2db95edb1b2fdc770e2",
+        "arm64": "f16c709686a78c727bbbf059f92b0bf41c6fc60deec706d2dc19f529175a6125"
+      }
+    },
+    {
+      "name": "cryptography",
+      "version": "51.0.1",
+      "license": "Apache-2.0 OR BSD-3-Clause",
+      "source": "https://files.pythonhosted.org/packages/e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz",
+      "source_sha256": "1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483",
+      "wheel_sha256": {
+        "amd64": "17805e0fa1d90997b0841d4091e7f96b333af9ad5807f6dfee3ea2e630f5ed54",
+        "arm64": "5aab91224c3816f77309554a2ffa0d00df12c335fee028e17d448678a2bd71c3"
+      }
+    },
+    {
+      "name": "pycparser",
+      "version": "3.12",
+      "license": "BSD-3-Clause",
+      "source": "https://files.pythonhosted.org/packages/cb/27/eeb9f307bf07060f3d9f9aa0fb8c15b01bdfded0a941e4b2719c7f94cacd/pycparser-3.12.tar.gz",
+      "source_sha256": "f03387877eab82ce01bbdfd0ba7252ee55a90b1c708d5129e2ce915475cf1db6",
+      "wheel_sha256": {
+        "amd64": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e",
+        "arm64": "a076f3f489b39b43ed13563a1dafe42447445bec2e294154ec5c57fcdda4c85e"
+      }
+    },
+    {
+      "name": "pyspnego",
+      "version": "0.13.0",
+      "license": "MIT",
+      "source": "https://files.pythonhosted.org/packages/3c/4c/c4ff977e02029edc19632674b83a0ca34309984a32cb105f3e85847e0dad/pyspnego-0.13.0.tar.gz",
+      "source_sha256": "3ceefba404f1e861d0bc5b1c4ab650a02d05c74fddcdc260d424eabf2e351ffa",
+      "wheel_sha256": {
+        "amd64": "4a07cc2ad81db26518ba9e0103afd2564a99be51e3bf1b546d3a8095506fc53b",
+        "arm64": "4a07cc2ad81db26518ba9e0103afd2564a99be51e3bf1b546d3a8095506fc53b"
+      }
+    },
+    {
+      "name": "smbprotocol",
+      "version": "1.17.0",
+      "license": "MIT",
+      "source": "https://files.pythonhosted.org/packages/0e/ff/1a86a76423210bc9558e6ea978c576b13da448644401f16ee2260d4d3316/smbprotocol-1.17.0.tar.gz",
+      "source_sha256": "bcc27edfff7d727a7eb30424138766e1ee216ae2ffc1af03dab0448f29c4731c",
+      "wheel_sha256": {
+        "amd64": "bd1abff5417f5af83ca516a64ab8e5acece3dbdcf58d4e5e23e47f5165a77349",
+        "arm64": "bd1abff5417f5af83ca516a64ab8e5acece3dbdcf58d4e5e23e47f5165a77349"
+      }
+    }
+  ],
+  "smb_cryptography_locked_crates": [
+    {
+      "name": "asn1",
+      "version": "0.25.1",
+      "url": "https://static.crates.io/crates/asn1/asn1-0.25.1.crate",
+      "sha256": "c8c471698abfbafd1307fa726d63fad5a01c4c44328fb35ae5e7f9d1d0b0713a",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "asn1_derive",
+      "version": "0.25.1",
+      "url": "https://static.crates.io/crates/asn1_derive/asn1_derive-0.25.1.crate",
+      "sha256": "80e0938b96e7b7a78214c6367ade497f507b157cd45df7ed384a5afc795272c1",
+      "license": "BSD-3-Clause",
+      "licenseFiles": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "base64",
+      "version": "0.23.1",
+      "url": "https://static.crates.io/crates/base64/base64-0.23.1.crate",
+      "sha256": "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "bitflags",
+      "version": "2.13.2",
+      "url": "https://static.crates.io/crates/bitflags/bitflags-2.13.2.crate",
+      "sha256": "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "cc",
+      "version": "1.12.0",
+      "url": "https://static.crates.io/crates/cc/cc-1.12.0.crate",
+      "sha256": "95e45cf2980b2d467be49a9ed942c9179b701063a7ca3d037de7ee9bd67f8d66",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "cfg-if",
+      "version": "1.0.5",
+      "url": "https://static.crates.io/crates/cfg-if/cfg-if-1.0.5.crate",
+      "sha256": "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "find-msvc-tools",
+      "version": "0.1.16",
+      "url": "https://static.crates.io/crates/find-msvc-tools/find-msvc-tools-0.1.16.crate",
+      "sha256": "3e44f110d1777dc6559a51e7d45083945ded4f1bf3305494350f693b6d20b9c8",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "foreign-types",
+      "version": "0.3.2",
+      "url": "https://static.crates.io/crates/foreign-types/foreign-types-0.3.2.crate",
+      "sha256": "f6f339eb8adc052cd2ca78910fda869aefa38d22d5cb648e6485e4d3fc06f3b1",
+      "license": "MIT/Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "foreign-types-shared",
+      "version": "0.1.1",
+      "url": "https://static.crates.io/crates/foreign-types-shared/foreign-types-shared-0.1.1.crate",
+      "sha256": "00b0228411908ca8685dba7fc2cdd70ec9990a6e753e89b6ac91a84c40fbaf4b",
+      "license": "MIT/Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "heck",
+      "version": "0.5.0",
+      "url": "https://static.crates.io/crates/heck/heck-0.5.0.crate",
+      "sha256": "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "itoa",
+      "version": "1.0.19",
+      "url": "https://static.crates.io/crates/itoa/itoa-1.0.19.crate",
+      "sha256": "3bd1574e617a9a6c1f8f8181bd7e841e1f20e4277607ef28945765188d6284d4",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "libc",
+      "version": "0.2.191",
+      "url": "https://static.crates.io/crates/libc/libc-0.2.191.crate",
+      "sha256": "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "once_cell",
+      "version": "1.21.4",
+      "url": "https://static.crates.io/crates/once_cell/once_cell-1.21.4.crate",
+      "sha256": "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "openssl",
+      "version": "0.10.82",
+      "url": "https://static.crates.io/crates/openssl/openssl-0.10.82.crate",
+      "sha256": "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
+      "license": "Apache-2.0",
+      "licenseFiles": [
+        "LICENSE",
+        "LICENSE-APACHE"
+      ]
+    },
+    {
+      "name": "openssl-macros",
+      "version": "0.1.1",
+      "url": "https://static.crates.io/crates/openssl-macros/openssl-macros-0.1.1.crate",
+      "sha256": "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c",
+      "license": "MIT/Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "openssl-sys",
+      "version": "0.9.118",
+      "url": "https://static.crates.io/crates/openssl-sys/openssl-sys-0.9.118.crate",
+      "sha256": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
+      "license": "MIT",
+      "licenseFiles": [
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "pem",
+      "version": "4.0.0",
+      "url": "https://static.crates.io/crates/pem/pem-4.0.0.crate",
+      "sha256": "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120",
+      "license": "MIT",
+      "licenseFiles": [
+        "LICENSE.md"
+      ]
+    },
+    {
+      "name": "pkg-config",
+      "version": "0.3.34",
+      "url": "https://static.crates.io/crates/pkg-config/pkg-config-0.3.34.crate",
+      "sha256": "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "portable-atomic",
+      "version": "1.15.0",
+      "url": "https://static.crates.io/crates/portable-atomic/portable-atomic-1.15.0.crate",
+      "sha256": "05c8b63e8d9609db387f0324918f81d68fe27748f084ef092fb35954d0539a85",
+      "license": "Apache-2.0 OR MIT",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "proc-macro2",
+      "version": "1.0.107",
+      "url": "https://static.crates.io/crates/proc-macro2/proc-macro2-1.0.107.crate",
+      "sha256": "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "pyo3",
+      "version": "0.30.1",
+      "url": "https://static.crates.io/crates/pyo3/pyo3-0.30.1.crate",
+      "sha256": "229ca13b8a15bb0d1487b81ab975bfcd97513416499a8312011b6036e42e0de4",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "pyo3-build-config",
+      "version": "0.30.1",
+      "url": "https://static.crates.io/crates/pyo3-build-config/pyo3-build-config-0.30.1.crate",
+      "sha256": "70130e2b6dd1ee589a8788026a429561ca5c40fa7a2fa7914c2282eddae24700",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "pyo3-ffi",
+      "version": "0.30.1",
+      "url": "https://static.crates.io/crates/pyo3-ffi/pyo3-ffi-0.30.1.crate",
+      "sha256": "5e7ff73c555c286d212d4ce7e5fbda845a973c4f61bd5f160f5f2c3c2a04d1c4",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "pyo3-macros",
+      "version": "0.30.1",
+      "url": "https://static.crates.io/crates/pyo3-macros/pyo3-macros-0.30.1.crate",
+      "sha256": "c46d2e5862c7bb8207e3b639f713dda3c499933444784154c11d013c5a691b60",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "pyo3-macros-backend",
+      "version": "0.30.1",
+      "url": "https://static.crates.io/crates/pyo3-macros-backend/pyo3-macros-backend-0.30.1.crate",
+      "sha256": "38b89f066f2ae72a2aef52d1537ca2fcd104440ebfadee06e97aa90738a25b9b",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "quote",
+      "version": "1.0.47",
+      "url": "https://static.crates.io/crates/quote/quote-1.0.47.crate",
+      "sha256": "1fbf4db142a473a8d80c26bbf18454ed458bf8d26c8219c331daecfdbd079001",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "self_cell",
+      "version": "1.3.0",
+      "url": "https://static.crates.io/crates/self_cell/self_cell-1.3.0.crate",
+      "sha256": "2ab42ca02749e120097e328d91d415325bdf43b1c72c4c8badf37375fe40a813",
+      "license": "Apache-2.0 OR GPL-2.0-only",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-GPLv2"
+      ]
+    },
+    {
+      "name": "shlex",
+      "version": "2.0.1",
+      "url": "https://static.crates.io/crates/shlex/shlex-2.0.1.crate",
+      "sha256": "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "syn",
+      "version": "2.0.119",
+      "url": "https://static.crates.io/crates/syn/syn-2.0.119.crate",
+      "sha256": "872831b642d1a07999a962a351ed35b955ea2cfc8f3862091e2a240a84f17297",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "syn",
+      "version": "3.0.10",
+      "url": "https://static.crates.io/crates/syn/syn-3.0.10.crate",
+      "sha256": "4ae9ccbea3a7b0b09443036490c8f34a8b1b760fd345e5c0dae0aac718faea79",
+      "license": "MIT OR Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    },
+    {
+      "name": "target-lexicon",
+      "version": "0.13.6",
+      "url": "https://static.crates.io/crates/target-lexicon/target-lexicon-0.13.6.crate",
+      "sha256": "8c447be3a2abfa84b2d91680c56600bd6b2873866de27b36ec911be705e291da",
+      "license": "Apache-2.0 WITH LLVM-exception",
+      "licenseFiles": [
+        "LICENSE"
+      ]
+    },
+    {
+      "name": "unicode-ident",
+      "version": "1.0.27",
+      "url": "https://static.crates.io/crates/unicode-ident/unicode-ident-1.0.27.crate",
+      "sha256": "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563",
+      "license": "(MIT OR Apache-2.0) AND Unicode-3.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT",
+        "LICENSE-UNICODE"
+      ]
+    },
+    {
+      "name": "vcpkg",
+      "version": "0.2.15",
+      "url": "https://static.crates.io/crates/vcpkg/vcpkg-0.2.15.crate",
+      "sha256": "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426",
+      "license": "MIT/Apache-2.0",
+      "licenseFiles": [
+        "LICENSE-APACHE",
+        "LICENSE-MIT"
+      ]
+    }
+  ],
+  "coordinator": {
+    "linux": [
+      "amd64"
+    ],
+    "kubectl_version": "v1.36.8+k8ator.1",
+    "kubectl_sha256": "5489621880d5643d2c57235405b64811df470e079a460f690587d8eed825b5a6",
+    "go": "1.26.12",
+    "go_modules": [
+      {
+        "module": "github.com/MakeNowJust/heredoc",
+        "version": "v1.0.0",
+        "go_sum": "h1:cXCdzVdstXyiTqTvfqk9SDHpKNjxuom+DOlyEeQ4pzQ=",
+        "url": "https://proxy.golang.org/github.com/!make!now!just/heredoc/@v/v1.0.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/beorn7/perks",
+        "version": "v1.0.1",
+        "go_sum": "h1:VlbKKnNfV8bJzeqoa4cOKqO6bYr3WgKZxO8Z16+hsOM=",
+        "url": "https://proxy.golang.org/github.com/beorn7/perks/@v/v1.0.1.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/blang/semver/v4",
+        "version": "v4.0.0",
+        "go_sum": "h1:1PFHFE6yCCTv8C1TeyNNarDzntLi7wMI5i/pzqYIsAM=",
+        "url": "https://proxy.golang.org/github.com/blang/semver/v4/@v/v4.0.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/cespare/xxhash/v2",
+        "version": "v2.3.0",
+        "go_sum": "h1:UL815xU9SqsFlibzuggzjXhog7bL6oX9BbNZnL2UFvs=",
+        "url": "https://proxy.golang.org/github.com/cespare/xxhash/v2/@v/v2.3.0.zip",
+        "licenses": [
+          "LICENSE.txt"
+        ]
+      },
+      {
+        "module": "github.com/chai2010/gettext-go",
+        "version": "v1.0.2",
+        "go_sum": "h1:1Lwwip6Q2QGsAdl/ZKPCwTe9fe0CjlUbqj5bFNSjIRk=",
+        "url": "https://proxy.golang.org/github.com/chai2010/gettext-go/@v/v1.0.2.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/davecgh/go-spew",
+        "version": "v1.1.2-0.20180830191138-d8f796af33cc",
+        "go_sum": "h1:U9qPSI2PIWSS1VwoXQT9A3Wy9MM3WgvqSxFWenqJduM=",
+        "url": "https://proxy.golang.org/github.com/davecgh/go-spew/@v/v1.1.2-0.20180830191138-d8f796af33cc.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/distribution/reference",
+        "version": "v0.6.0",
+        "go_sum": "h1:0IXCQ5g4/QMHHkarYzh5l+u8T3t73zM5QvfrDyIgxBk=",
+        "url": "https://proxy.golang.org/github.com/distribution/reference/@v/v0.6.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/emicklei/go-restful/v3",
+        "version": "v3.13.0",
+        "go_sum": "h1:C4Bl2xDndpU6nJ4bc1jXd+uTmYPVUwkD6bFY/oTyCes=",
+        "url": "https://proxy.golang.org/github.com/emicklei/go-restful/v3/@v/v3.13.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/exponent-io/jsonpath",
+        "version": "v0.0.0-20210407135951-1de76d718b3f",
+        "go_sum": "h1:Wl78ApPPB2Wvf/TIe2xdyJxTlb6obmF18d8QdkxNDu4=",
+        "url": "https://proxy.golang.org/github.com/exponent-io/jsonpath/@v/v0.0.0-20210407135951-1de76d718b3f.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/fatih/camelcase",
+        "version": "v1.0.0",
+        "go_sum": "h1:hxNvNX/xYBp0ovncs8WyWZrOrpBNub/JfaMvbURyft8=",
+        "url": "https://proxy.golang.org/github.com/fatih/camelcase/@v/v1.0.0.zip",
+        "licenses": [
+          "LICENSE.md"
+        ]
+      },
+      {
+        "module": "github.com/fxamacker/cbor/v2",
+        "version": "v2.9.0",
+        "go_sum": "h1:NpKPmjDBgUfBms6tr6JZkTHtfFGcMKsw3eGcmD/sapM=",
+        "url": "https://proxy.golang.org/github.com/fxamacker/cbor/v2/@v/v2.9.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/go-errors/errors",
+        "version": "v1.4.2",
+        "go_sum": "h1:J6MZopCL4uSllY1OfXM374weqZFFItUbrImctkmUxIA=",
+        "url": "https://proxy.golang.org/github.com/go-errors/errors/@v/v1.4.2.zip",
+        "licenses": [
+          "LICENSE.MIT"
+        ]
+      },
+      {
+        "module": "github.com/go-logr/logr",
+        "version": "v1.4.4",
+        "go_sum": "h1:tG4xh9yMsRCAiodLVTxyrkzSZ9+o0L1Kg/+cPVcbP/8=",
+        "url": "https://proxy.golang.org/github.com/go-logr/logr/@v/v1.4.4.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/go-openapi/jsonpointer",
+        "version": "v0.21.0",
+        "go_sum": "h1:YgdVicSA9vH5RiHs9TZW5oyafXZFc6+2Vc1rr/O9oNQ=",
+        "url": "https://proxy.golang.org/github.com/go-openapi/jsonpointer/@v/v0.21.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/go-openapi/jsonreference",
+        "version": "v0.20.2",
+        "go_sum": "h1:3sVjiK66+uXK/6oQ8xgcRKcFgQ5KXa2KvnJRumpMGbE=",
+        "url": "https://proxy.golang.org/github.com/go-openapi/jsonreference/@v/v0.20.2.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/go-openapi/swag",
+        "version": "v0.23.0",
+        "go_sum": "h1:vsEVJDUo2hPJ2tu0/Xc+4noaxyEffXNIs3cOULZ+GrE=",
+        "url": "https://proxy.golang.org/github.com/go-openapi/swag/@v/v0.23.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/google/btree",
+        "version": "v1.1.3",
+        "go_sum": "h1:CVpQJjYgC4VbzxeGVHfvZrv1ctoYCAI8vbl07Fcxlyg=",
+        "url": "https://proxy.golang.org/github.com/google/btree/@v/v1.1.3.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/google/gnostic-models",
+        "version": "v0.7.0",
+        "go_sum": "h1:qwTtogB15McXDaNqTZdzPJRHvaVJlAl+HVQnLmJEJxo=",
+        "url": "https://proxy.golang.org/github.com/google/gnostic-models/@v/v0.7.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/google/uuid",
+        "version": "v1.6.0",
+        "go_sum": "h1:NIvaJDMOsjHA8n1jAhLSgzrAzy1Hgr+hNrb57e+94F0=",
+        "url": "https://proxy.golang.org/github.com/google/uuid/@v/v1.6.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/gorilla/websocket",
+        "version": "v1.5.4-0.20250319132907-e064f32e3674",
+        "go_sum": "h1:JeSE6pjso5THxAzdVpqr6/geYxZytqFMBCOtn/ujyeo=",
+        "url": "https://proxy.golang.org/github.com/gorilla/websocket/@v/v1.5.4-0.20250319132907-e064f32e3674.zip",
+        "licenses": [
+          "AUTHORS",
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/jonboulle/clockwork",
+        "version": "v0.5.0",
+        "go_sum": "h1:Hyh9A8u51kptdkR+cqRpT1EebBwTn1oK9YfGYbdFz6I=",
+        "url": "https://proxy.golang.org/github.com/jonboulle/clockwork/@v/v0.5.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/josharian/intern",
+        "version": "v1.0.0",
+        "go_sum": "h1:vlS4z54oSdjm0bgjRigI+G1HpF+tI+9rE5LLzOg8HmY=",
+        "url": "https://proxy.golang.org/github.com/josharian/intern/@v/v1.0.0.zip",
+        "licenses": [
+          "license.md"
+        ]
+      },
+      {
+        "module": "github.com/json-iterator/go",
+        "version": "v1.1.12",
+        "go_sum": "h1:PV8peI4a0ysnczrg+LtxykD8LfKY9ML6u2jnxaEnrnM=",
+        "url": "https://proxy.golang.org/github.com/json-iterator/go/@v/v1.1.12.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/liggitt/tabwriter",
+        "version": "v0.0.0-20181228230101-89fcab3d43de",
+        "go_sum": "h1:9TO3cAIGXtEhnIaL+V+BEER86oLrvS+kWobKpbJuye0=",
+        "url": "https://proxy.golang.org/github.com/liggitt/tabwriter/@v/v0.0.0-20181228230101-89fcab3d43de.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/lithammer/dedent",
+        "version": "v1.1.0",
+        "go_sum": "h1:VNzHMVCBNG1j0fh3OrsFRkVUwStdDArbgBWoPAffktY=",
+        "url": "https://proxy.golang.org/github.com/lithammer/dedent/@v/v1.1.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/mailru/easyjson",
+        "version": "v0.7.7",
+        "go_sum": "h1:UGYAvKxe3sBsEDzO8ZeWOSlIQfWFlxbzLZe7hwFURr0=",
+        "url": "https://proxy.golang.org/github.com/mailru/easyjson/@v/v0.7.7.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/mitchellh/go-wordwrap",
+        "version": "v1.0.1",
+        "go_sum": "h1:TLuKupo69TCn6TQSyGxwI1EblZZEsQ0vMlAFQflz0v0=",
+        "url": "https://proxy.golang.org/github.com/mitchellh/go-wordwrap/@v/v1.0.1.zip",
+        "licenses": [
+          "LICENSE.md"
+        ]
+      },
+      {
+        "module": "github.com/moby/spdystream",
+        "version": "v0.5.1",
+        "go_sum": "h1:9sNYeYZUcci9R6/w7KDaFWEWeV4LStVG78Mpyq/Zm/Y=",
+        "url": "https://proxy.golang.org/github.com/moby/spdystream/@v/v0.5.1.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "github.com/moby/term",
+        "version": "v0.5.0",
+        "go_sum": "h1:xt8Q1nalod/v7BqbG21f8mQPqH+xAaC9C3N3wfWbVP0=",
+        "url": "https://proxy.golang.org/github.com/moby/term/@v/v0.5.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/modern-go/concurrent",
+        "version": "v0.0.0-20180306012644-bacd9c7ef1dd",
+        "go_sum": "h1:TRLaZ9cD/w8PVh93nsPXa1VrQ6jlwL5oN8l14QlcNfg=",
+        "url": "https://proxy.golang.org/github.com/modern-go/concurrent/@v/v0.0.0-20180306012644-bacd9c7ef1dd.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/modern-go/reflect2",
+        "version": "v1.0.3-0.20250322232337-35a7c28c31ee",
+        "go_sum": "h1:W5t00kpgFdJifH4BDsTlE89Zl93FEloxaWZfGcifgq8=",
+        "url": "https://proxy.golang.org/github.com/modern-go/reflect2/@v/v1.0.3-0.20250322232337-35a7c28c31ee.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/monochromegane/go-gitignore",
+        "version": "v0.0.0-20200626010858-205db1a8cc00",
+        "go_sum": "h1:n6/2gBQ3RWajuToeY6ZtZTIKv2v7ThUy5KKusIT0yc0=",
+        "url": "https://proxy.golang.org/github.com/monochromegane/go-gitignore/@v/v0.0.0-20200626010858-205db1a8cc00.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/munnerz/goautoneg",
+        "version": "v0.0.0-20191010083416-a7dc8b61c822",
+        "go_sum": "h1:C3w9PqII01/Oq1c1nUAm88MOHcQC9l5mIlSMApZMrHA=",
+        "url": "https://proxy.golang.org/github.com/munnerz/goautoneg/@v/v0.0.0-20191010083416-a7dc8b61c822.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/mxk/go-flowrate",
+        "version": "v0.0.0-20140419014527-cca7078d478f",
+        "go_sum": "h1:y5//uYreIhSUg3J1GEMiLbxo1LJaP8RfCpH6pymGZus=",
+        "url": "https://proxy.golang.org/github.com/mxk/go-flowrate/@v/v0.0.0-20140419014527-cca7078d478f.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/opencontainers/go-digest",
+        "version": "v1.0.0",
+        "go_sum": "h1:apOUWs51W5PlhuyGyz9FCeeBIOUDA/6nW8Oi/yOhh5U=",
+        "url": "https://proxy.golang.org/github.com/opencontainers/go-digest/@v/v1.0.0.zip",
+        "licenses": [
+          "LICENSE",
+          "LICENSE.docs"
+        ]
+      },
+      {
+        "module": "github.com/peterbourgon/diskv",
+        "version": "v2.0.1+incompatible",
+        "go_sum": "h1:UBdAOUP5p4RWqPBg048CAvpKN+vxiaj6gdUUzhl4XmI=",
+        "url": "https://proxy.golang.org/github.com/peterbourgon/diskv/@v/v2.0.1+incompatible.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/pmezard/go-difflib",
+        "version": "v1.0.1-0.20181226105442-5d4384ee4fb2",
+        "go_sum": "h1:Jamvg5psRIccs7FGNTlIRMkT8wgtp5eCXdBlqhYGL6U=",
+        "url": "https://proxy.golang.org/github.com/pmezard/go-difflib/@v/v1.0.1-0.20181226105442-5d4384ee4fb2.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/prometheus/client_golang",
+        "version": "v1.23.2",
+        "go_sum": "h1:Je96obch5RDVy3FDMndoUsjAhG5Edi49h0RJWRi/o0o=",
+        "url": "https://proxy.golang.org/github.com/prometheus/client_golang/@v/v1.23.2.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "github.com/prometheus/client_model",
+        "version": "v0.6.2",
+        "go_sum": "h1:oBsgwpGs7iVziMvrGhE53c/GrLUsZdHnqNwqPLxwZyk=",
+        "url": "https://proxy.golang.org/github.com/prometheus/client_model/@v/v0.6.2.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "github.com/prometheus/common",
+        "version": "v0.67.5",
+        "go_sum": "h1:pIgK94WWlQt1WLwAC5j2ynLaBRDiinoAb86HZHTUGI4=",
+        "url": "https://proxy.golang.org/github.com/prometheus/common/@v/v0.67.5.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "github.com/prometheus/procfs",
+        "version": "v0.19.2",
+        "go_sum": "h1:zUMhqEW66Ex7OXIiDkll3tl9a1ZdilUOd/F6ZXw4Vws=",
+        "url": "https://proxy.golang.org/github.com/prometheus/procfs/@v/v0.19.2.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "github.com/russross/blackfriday/v2",
+        "version": "v2.1.0",
+        "go_sum": "h1:JIOH55/0cWyOuilr9/qlrm0BSXldqnqwMsf35Ld67mk=",
+        "url": "https://proxy.golang.org/github.com/russross/blackfriday/v2/@v/v2.1.0.zip",
+        "licenses": [
+          "LICENSE.txt"
+        ]
+      },
+      {
+        "module": "github.com/spf13/cobra",
+        "version": "v1.10.2",
+        "go_sum": "h1:DMTTonx5m65Ic0GOoRY2c16WCbHxOOw6xxezuLaBpcU=",
+        "url": "https://proxy.golang.org/github.com/spf13/cobra/@v/v1.10.2.zip",
+        "licenses": [
+          "LICENSE.txt"
+        ]
+      },
+      {
+        "module": "github.com/spf13/pflag",
+        "version": "v1.0.9",
+        "go_sum": "h1:9exaQaMOCwffKiiiYk6/BndUBv+iRViNW+4lEMi0PvY=",
+        "url": "https://proxy.golang.org/github.com/spf13/pflag/@v/v1.0.9.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/x448/float16",
+        "version": "v0.8.4",
+        "go_sum": "h1:qLwI1I70+NjRFUR3zs1JPUCgaCXSh3SW62uAKT1mSBM=",
+        "url": "https://proxy.golang.org/github.com/x448/float16/@v/v0.8.4.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "github.com/xlab/treeprint",
+        "version": "v1.2.0",
+        "go_sum": "h1:HzHnuAF1plUN2zGlAFHbSQP2qJ0ZAD3XF5XD7OesXRQ=",
+        "url": "https://proxy.golang.org/github.com/xlab/treeprint/@v/v1.2.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "go.opentelemetry.io/otel",
+        "version": "v1.47.0",
+        "go_sum": "h1:j7ALJ/zgkS7Z6aeJW09p8VC9804bC+PpeTfCD4XPnOM=",
+        "url": "https://proxy.golang.org/go.opentelemetry.io/otel/@v/v1.47.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "go.opentelemetry.io/otel/trace",
+        "version": "v1.47.0",
+        "go_sum": "h1:JOjX/Oci8K94QHddo+bbfya/Ai/nf6/dt9ZfrFNWSrM=",
+        "url": "https://proxy.golang.org/go.opentelemetry.io/otel/trace/@v/v1.47.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "go.yaml.in/yaml/v2",
+        "version": "v2.4.3",
+        "go_sum": "h1:6gvOSjQoTB3vt1l+CU+tSyi/HOjfOjRLJ4YwYZGwRO0=",
+        "url": "https://proxy.golang.org/go.yaml.in/yaml/v2/@v/v2.4.3.zip",
+        "licenses": [
+          "LICENSE",
+          "LICENSE.libyaml",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "go.yaml.in/yaml/v3",
+        "version": "v3.0.5",
+        "go_sum": "h1:N6y/pJk8buWs9NY5ERU2HSMfm+IuD/OtfdAnq6kESPw=",
+        "url": "https://proxy.golang.org/go.yaml.in/yaml/v3/@v/v3.0.5.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "golang.org/x/net",
+        "version": "v0.64.0",
+        "go_sum": "h1:53ifrhEzp+ONK30skBCpjs0ucZyn/eIpWUhqQQjrFNM=",
+        "url": "https://proxy.golang.org/golang.org/x/net/@v/v0.64.0.zip",
+        "licenses": [
+          "LICENSE",
+          "PATENTS"
+        ]
+      },
+      {
+        "module": "golang.org/x/oauth2",
+        "version": "v0.34.0",
+        "go_sum": "h1:hqK/t4AKgbqWkdkcAeI8XLmbK+4m4G5YeQRrmiotGlw=",
+        "url": "https://proxy.golang.org/golang.org/x/oauth2/@v/v0.34.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "golang.org/x/sync",
+        "version": "v0.25.0",
+        "go_sum": "h1:dJnifr0nMV8/SBnBvdo4eSGGnrc3O4FFx6IqvtLcmRs=",
+        "url": "https://proxy.golang.org/golang.org/x/sync/@v/v0.25.0.zip",
+        "licenses": [
+          "LICENSE",
+          "PATENTS"
+        ]
+      },
+      {
+        "module": "golang.org/x/sys",
+        "version": "v0.50.0",
+        "go_sum": "h1:dkKZEFTEKaLr1sjhs0WiKqoi8Jj5nHbS3Njmx1UoMJs=",
+        "url": "https://proxy.golang.org/golang.org/x/sys/@v/v0.50.0.zip",
+        "licenses": [
+          "LICENSE",
+          "PATENTS"
+        ]
+      },
+      {
+        "module": "golang.org/x/term",
+        "version": "v0.48.0",
+        "go_sum": "h1:G6UU1eiSB8nl3DzeUGt7Mg+2SctI8tPS6Z5/mBt6cOk=",
+        "url": "https://proxy.golang.org/golang.org/x/term/@v/v0.48.0.zip",
+        "licenses": [
+          "LICENSE",
+          "PATENTS"
+        ]
+      },
+      {
+        "module": "golang.org/x/text",
+        "version": "v0.44.0",
+        "go_sum": "h1:YItdp/mQNGnsmrgpcdA5yQ3bnRxCfo/Tj/iByGW9GGo=",
+        "url": "https://proxy.golang.org/golang.org/x/text/@v/v0.44.0.zip",
+        "licenses": [
+          "LICENSE",
+          "PATENTS"
+        ]
+      },
+      {
+        "module": "golang.org/x/time",
+        "version": "v0.14.0",
+        "go_sum": "h1:MRx4UaLrDotUKUdCIqzPC48t1Y9hANFKIRpNx+Te8PI=",
+        "url": "https://proxy.golang.org/golang.org/x/time/@v/v0.14.0.zip",
+        "licenses": [
+          "LICENSE",
+          "PATENTS"
+        ]
+      },
+      {
+        "module": "google.golang.org/protobuf",
+        "version": "v1.36.12-0.20260120151049-f2248ac996af",
+        "go_sum": "h1:+5/Sw3GsDNlEmu7TfklWKPdQ0Ykja5VEmq2i817+jbI=",
+        "url": "https://proxy.golang.org/google.golang.org/protobuf/@v/v1.36.12-0.20260120151049-f2248ac996af.zip",
+        "licenses": [
+          "LICENSE",
+          "PATENTS"
+        ]
+      },
+      {
+        "module": "gopkg.in/evanphx/json-patch.v4",
+        "version": "v4.13.0",
+        "go_sum": "h1:czT3CmqEaQ1aanPc5SdlgQrrEIb8w/wwCvWWnfEbYzo=",
+        "url": "https://proxy.golang.org/gopkg.in/evanphx/json-patch.v4/@v/v4.13.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "gopkg.in/inf.v0",
+        "version": "v0.9.1",
+        "go_sum": "h1:73M5CoZyi3ZLMOyDlQh031Cx6N9NDJ2Vvfl76EDAgDc=",
+        "url": "https://proxy.golang.org/gopkg.in/inf.v0/@v/v0.9.1.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "gopkg.in/yaml.v3",
+        "version": "v3.0.1",
+        "go_sum": "h1:fxVm/GzAzEWqLHuvctI91KS9hhNmmWOoWu0XTYJS7CA=",
+        "url": "https://proxy.golang.org/gopkg.in/yaml.v3/@v/v3.0.1.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "k8s.io/api",
+        "version": "v0.36.8",
+        "go_sum": "h1:n/R1w69F6ob9AlS0YqfuWL5UZtnCtDyEDys886E7xA0=",
+        "url": "https://proxy.golang.org/k8s.io/api/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/apimachinery",
+        "version": "v0.36.8",
+        "go_sum": "h1:kdivVnLMKczXbxNNIoNzEDW4rO83ahBOPe5HfZQ25qU=",
+        "url": "https://proxy.golang.org/k8s.io/apimachinery/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/cli-runtime",
+        "version": "v0.36.8",
+        "go_sum": "h1:zr+4/3alo6kCnWduPCoK86IO7h15lsN1EYYXxGwKzDA=",
+        "url": "https://proxy.golang.org/k8s.io/cli-runtime/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/client-go",
+        "version": "v0.36.8",
+        "go_sum": "h1:FWXQBpjvt8Ml6GWfqtmTMK7jvORMxA3v4jLzd2os6ZU=",
+        "url": "https://proxy.golang.org/k8s.io/client-go/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/component-base",
+        "version": "v0.36.8",
+        "go_sum": "h1:wx6M+AhDGKGE1W9K7ba1RNJIjQgR4TLgIe1BxxcBUDQ=",
+        "url": "https://proxy.golang.org/k8s.io/component-base/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/component-helpers",
+        "version": "v0.36.8",
+        "go_sum": "h1:JLfQfR8cjWB8NREiTBhp+bZcH7BH9yN5O1ghSb8Pz/Y=",
+        "url": "https://proxy.golang.org/k8s.io/component-helpers/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/klog/v2",
+        "version": "v2.140.0",
+        "go_sum": "h1:Tf+J3AH7xnUzZyVVXhTgGhEKnFqye14aadWv7bzXdzc=",
+        "url": "https://proxy.golang.org/k8s.io/klog/v2/@v/v2.140.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/kube-openapi",
+        "version": "v0.0.0-20260317180543-43fb72c5454a",
+        "go_sum": "h1:xCeOEAOoGYl2jnJoHkC3hkbPJgdATINPMAxaynU2Ovg=",
+        "url": "https://proxy.golang.org/k8s.io/kube-openapi/@v/v0.0.0-20260317180543-43fb72c5454a.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/kubectl",
+        "version": "v0.36.8",
+        "go_sum": "h1:MHcDwJZkt1BUjT5r8IdNClzBVgOQhxow5LKTgXNg7gQ=",
+        "url": "https://proxy.golang.org/k8s.io/kubectl/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/metrics",
+        "version": "v0.36.8",
+        "go_sum": "h1:+h8B1fYoXJTtRcWY8Y3ZnJKOjqNFOepBQ9t5dE1BFOk=",
+        "url": "https://proxy.golang.org/k8s.io/metrics/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/streaming",
+        "version": "v0.36.8",
+        "go_sum": "h1:33jJObgIYk5VfgPTCxRPrkeFtjXokun6V+Qwu1iG/ZA=",
+        "url": "https://proxy.golang.org/k8s.io/streaming/@v/v0.36.8.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "k8s.io/utils",
+        "version": "v0.0.0-20260210185600-b8788abfbbc2",
+        "go_sum": "h1:AZYQSJemyQB5eRxqcPky+/7EdBj0xi3g0ZcxxJ7vbWU=",
+        "url": "https://proxy.golang.org/k8s.io/utils/@v/v0.0.0-20260210185600-b8788abfbbc2.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "sigs.k8s.io/json",
+        "version": "v0.0.0-20250730193827-2d320260d730",
+        "go_sum": "h1:IpInykpT6ceI+QxKBbEflcR5EXP7sU1kvOlxwZh5txg=",
+        "url": "https://proxy.golang.org/sigs.k8s.io/json/@v/v0.0.0-20250730193827-2d320260d730.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "sigs.k8s.io/kustomize/api",
+        "version": "v0.21.1",
+        "go_sum": "h1:lzqbzvz2CSvsjIUZUBNFKtIMsEw7hVLJp0JeSIVmuJs=",
+        "url": "https://proxy.golang.org/sigs.k8s.io/kustomize/api/@v/v0.21.1.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "sigs.k8s.io/kustomize/kustomize/v5",
+        "version": "v5.8.1",
+        "go_sum": "h1:Pgsg5psubpVEy7Nf6S89PARg5VmmWUC1l9dC6Dl4PG0=",
+        "url": "https://proxy.golang.org/sigs.k8s.io/kustomize/kustomize/v5/@v/v5.8.1.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "sigs.k8s.io/kustomize/kyaml",
+        "version": "v0.21.1",
+        "go_sum": "h1:IVlbmhC076nf6foyL6Taw4BkrLuEsXUXNpsE+ScX7fI=",
+        "url": "https://proxy.golang.org/sigs.k8s.io/kustomize/kyaml/@v/v0.21.1.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "sigs.k8s.io/randfill",
+        "version": "v1.0.0",
+        "go_sum": "h1:JfjMILfT8A6RbawdsK2JXGBR5AQVfd+9TbzrlneTyrU=",
+        "url": "https://proxy.golang.org/sigs.k8s.io/randfill/@v/v1.0.0.zip",
+        "licenses": [
+          "LICENSE",
+          "NOTICE"
+        ]
+      },
+      {
+        "module": "sigs.k8s.io/structured-merge-diff/v6",
+        "version": "v6.3.3",
+        "go_sum": "h1:u08YRbVUi59ri4YD6cg0UqNM4Dimn0sIl+wldcx5PYw=",
+        "url": "https://proxy.golang.org/sigs.k8s.io/structured-merge-diff/v6/@v/v6.3.3.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      },
+      {
+        "module": "sigs.k8s.io/yaml",
+        "version": "v1.6.0",
+        "go_sum": "h1:G8fkbMSAFqgEFgh4b1wmtzDnioxFCUgTZhlbj5P9QYs=",
+        "url": "https://proxy.golang.org/sigs.k8s.io/yaml/@v/v1.6.0.zip",
+        "licenses": [
+          "LICENSE"
+        ]
+      }
+    ]
+  }
+}

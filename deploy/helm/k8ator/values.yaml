@@ -1,0 +1,70 @@
+# Existing trusted workload namespaces. Install the controller in a separate dedicated namespace.
+watchNamespaces: []
+# Extra administrator-qualified shared Linux filesystems with POSIX ACLs.
+sharedFilesystems: []
+# Probe admission for a POSIX worker with a downwardAPI write permit.
+# Use true to require the permit or false to disable startup recovery.
+filesystemStartupRecovery: auto
+# Approvals are registered by a trusted coordinator Pod in the controller namespace.
+privateHandoffs: false
+# Drivers qualified by the administrator for online clone/restore jobs.
+cloneDrivers: []
+image:
+  repository: ghcr.io/wagz123/k8ator
+  smbRepository: ghcr.io/wagz123/k8ator-smb
+  # An empty tag uses the chart appVersion.
+  tag: ""
+  # A digest overrides the shared tag for that repository.
+  digest: ""
+  smbDigest: ""
+  pullPolicy: IfNotPresent
+  # Existing pull Secret names in the controller and each workload namespace.
+  pullSecrets: []
+# Optional Kubernetes users/groups that can open a local, authenticated port forward.
+operators: []
+# Optional private SMB coordinator. Supply a dedicated, pre-authorized
+# ServiceAccount, an immutable data-access Secret and an exclusive state PVC.
+smbCoordinator:
+  enabled: false
+  # Full reference for the optional Linux AMD64 coordinator.
+  image: ghcr.io/wagz123/k8ator-coordinator:0.2.0
+  serviceAccount: ""
+  siteSecret: ""
+  stateClaim: ""
+
+# Admin-approved controllers to pause and restore. See README.md for policy examples.
+workloadPolicies: []
+
+# Optional per-user console login. Each entry names one Kubernetes User from operators.
+consoleUsers: []
+# Optional shared worker placement. Overlap only disjoint local paths or independently provisioned volumes from one approved driver.
+copyNode: ""
+# Trusted POSIX workloads whose workers need access to files owned by different users.
+fileOwnerNamespaces: []
+# Existing, tokenless account for owner-preserving file pods only. No permission is granted by this chart.
+fileWorkerServiceAccount: ""
+# Optional separate non-root identity for read-only qualification and raw block.
+probeWorkerServiceAccount: ""
+# Optional UID 0 for raw devices owned by root with mode 0600. Each selected
+# watched namespace gets a dedicated tokenless account with no RBAC grants.
+rawDeviceOwnerNamespaces: []
+# Explicitly verify uniform per-inode SELinux labels on ext4/XFS in the approved namespaces.
+verifySELinuxLabels: false
+# Per-plan ceiling. Automatic discovery respects live placement and capacity.
+# Explicit Helm values 2-200 require copyNode. Dashboard limits can only lower it.
+# Optional controller-wide budgets apply across all watched namespaces.
+# copyBudget:
+#   maxCopies: 24
+#   maxSwitches: 8
+#   businessHours: {days: [1, 2, 3, 4, 5], startUTC: "13:00", endUTC: "22:00", maxCopies: 6}
+copyBudget: {}
+# Only list CSI drivers whose provisioned handles prove independent storage.
+parallelCopies: auto
+parallelDrivers: []
+
+# Filesystem scratch for classless PVs and SMB resume ledgers.
+# An empty setting lets Kubernetes choose the SMB ledger class. Use immediate binding.
+stateStorageClass: ""
+
+# Allow large runs to list PVs for fresh identity checks. Writes remain name-scoped.
+bulkVolumeInventory: false

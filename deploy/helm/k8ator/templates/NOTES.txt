@@ -1,0 +1,4 @@
+Open a local admin session using your Kubernetes login.
+kubectl -n {{ .Release.Namespace }} port-forward --address 127.0.0.1 deploy/k8ator-controller 18082:8080
+Visit http://127.0.0.1:18082/ on the same trusted workstation.
+Stop the port forward when you finish. Never expose it on a shared network.
