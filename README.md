@@ -8,6 +8,13 @@ K8ator focuses on **container workloads**. We haven’t tested K8ator with KubeV
 
 Choose a target StorageClass to provision new storage, select an existing empty PVC, or reserve an available, retained PV for a new staging claim. Keep both claims in the same namespace. Check [storage compatibility](https://k8ator.deduplicated.space/docs/limits/) and [manual volume requirements](https://k8ator.deduplicated.space/docs/manual/) before you start.
 
+Choose a [migration method](https://k8ator.deduplicated.space/docs/cutover/) based on your storage and how long the application can stay offline.
+
+- **Single-pass migration (One-pass copy)**. Stop writers before copying any data. Copy the full contents, verify the result and switch the claim to the new storage in one planned outage. Check the new binding and data before restarting.
+- **Two-stage migration (Two-stage copy)**. For eligible volumes, make the first copy in advance while the application keeps using the source. You can refresh that copy where supported while waiting for your chosen cutover window. At cutover, stop writers, sync the final changes, verify the result and switch the claim. Check the new binding and data before restarting.
+
+Two-stage copying still requires downtime. Changes made after a pass stay on the source until the next pass.
+
 K8ator coordinates the copy, checks the destination and switches the application's original claim name to the new volume. **The replacement PVC has a new UID.** Review any application or controller that depends on the old UID.
 
 **Install for the migration window, then remove it.** K8ator is designed to run temporarily. Keep it available while you verify application reads and writes, decide whether to accept the migration or recover, and finish any remaining operations. The migrated application uses its Kubernetes storage directly after handoff. [Follow the removal checklist](deploy/helm/k8ator/README.md#safe-removal) before uninstalling.
