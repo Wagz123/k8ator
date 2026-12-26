@@ -809,6 +809,482 @@
     recovery:['identity','fileRecovery','rawRecovery','smbRecovery','cancel','verify','returnPlan','groupPoint'], private:['binding','portableSmb','nodes'],
     binding:['private','executor'], worker:['profile','parallel','draft']
   };
+  // Static, offline reference data. Keep rows in the same order as the
+  // documentation and give every setting an explicit omission rule.
+  const columns = ['Parameter','Input format and possible inputs','Description','Default if omitted'];
+  const references = [
+    {group:"Helm chart", name:"Namespaces and operator access", topics:["login", "security", "controller", "namespace"], rows:[
+      ["`watchNamespaces`", "List of unique DNS labels, 1–63 characters each. Use existing trusted workload namespaces.", "Selects where the controller may work. Excludes the release namespace, `default`, `kube-system`, `kube-node-lease` and `kube-public`.", "Required. The packaged `[]` fails rendering."],
+      ["`operators`", "List of objects with `kind` and `name`.", "Grants console discovery and port forwarding in the release namespace.", "`[]`. Supply access separately."],
+      ["`operators[].kind`", "Case-sensitive `User` or `Group`.", "Selects the Kubernetes RBAC subject type.", "Required per entry."],
+      ["`operators[].name`", "Nonempty Kubernetes principal string. Excludes `system:anonymous`, `system:authenticated`, `system:unauthenticated` and `system:serviceaccounts`.", "Names the exact user or group. Avoid broad groups.", "Required per entry."],
+      ["`consoleUsers`", "Unique lowercase DNS labels, 1–49 characters each, in a list. Each must match a direct `User` in `operators`.", "Enables named console sign-in. Group membership alone cannot authorize a login.", "`[]`. No in-browser login prompt."]
+    ], notes:[
+      "The console Role allows reading the controller Deployment, reading and watching Pods and opening Pod port forwards in the release namespace. Keep that namespace dedicated. With `consoleUsers` empty, anyone who can reach the open forward can use the dashboard. With named logins, each approved user can request a token for their own `k8ator-login-<name>` account. The controller needs permission to create TokenReviews. Named logins identify submissions but share one controller's operational scope."
+    ]},
+    {group:"Helm chart", name:"Registry references", topics:["images"], rows:[
+      ["`image`", "Mapping of repository, version and pull settings below.", "Configures the core and SMB worker images. Each nested override changes only that setting.", "Packaged settings below."],
+      ["`image.repository`", "Image repository string without tag or digest.", "Selects the controller and general workers.", "`ghcr.io/wagz123/k8ator`"],
+      ["`image.smbRepository`", "Image repository string without tag or digest.", "Selects the SMB worker image separately.", "`ghcr.io/wagz123/k8ator-smb`"],
+      ["`image.tag`", "Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens.", "Selects the tag for both repositories unless that image has a digest.", "`\"\"` resolves to chart appVersion `0.2.0`."],
+      ["`image.digest`", "Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits.", "Pins the core image and overrides its tag.", "`\"\"`. Use the effective tag."],
+      ["`image.smbDigest`", "Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits.", "Pins the SMB worker independently. Use its own digest.", "`\"\"`. Use the effective tag."],
+      ["`image.pullPolicy`", "`Always`, `IfNotPresent` or `Never`.", "Controls registry lookup and cache use for the controller, coordinator and workers. With `Never`, preload each image on every eligible node.", "`IfNotPresent`"],
+      ["`image.pullSecrets`", "List of unique registry Secret names. Use lowercase DNS subdomains up to 253 characters.", "References existing Secrets by name. Supply each Secret in every namespace in which the Pod may run.", "`[]`. The chart adds no pull Secrets."]
+    ], notes:[
+      "Core and SMB worker images support Linux AMD64 and ARM64. For a mixed-architecture cluster, pin a verified multi-platform index covering the intended nodes or restrict deployment to compatible nodes. The optional SMB coordinator uses its own complete image reference and runs on Linux AMD64. A core or SMB worker digest does not pin that coordinator.",
+      "The controller passes pull settings to K8ator's own workload Pods. The SMB coordinator also needs matching references in its site policy. Account for its separate executor namespaces. Kubernetes resolves pull Secrets locally in each Pod's namespace. The chart does not provision or copy credentials."
+    ]},
+    {group:"Helm chart", name:"Storage, placement and retries", topics:["clone", "fileRecovery", "unixNfs"], rows:[
+      ["`cloneDrivers`", "List of exact CSI driver names, for example `[\"disk.example.org\"]`.", "Approves temporary copies for qualified driver and class combinations. Validate live cloning, quota and cleanup first.", "`[]`. No approved clone driver."],
+      ["`parallelDrivers`", "List of exact CSI driver names.", "Approves parallel work on independent dynamic volumes. Enables CSINode reads. Clone approval is separate.", "`[]`. No driver approval for parallelism."],
+      ["`sharedFilesystems`", "List of kernel filesystem names with 1–32 lowercase letters, digits, underscores or hyphens. See exclusions below.", "Approves additional shared POSIX paths. Use kernel mount types, not class or driver names.", "`[]`. No additional types."],
+      ["`stateStorageClass`", "StorageClass name string or `\"\"`. Require filesystem support and immediate binding for SMB ledgers.", "Selects run-state or resume-ledger storage. Configure it for classless destinations and Unix network moves.", "`\"\"`. Ordinary groups use the first filesystem target class or classless state. SMB ledger provisioning uses the cluster default if available."],
+      ["`filesystemStartupRecovery`", "`auto`, `true` or `false`.", "Controls POSIX startup write permits. Auto tests admission, true requires the permit and false disables this mechanism.", "`auto`"],
+      ["`bulkVolumeInventory`", "Boolean `true` or `false`.", "Grants cluster-wide PV listing for fresh inventory on groups of at least 16 pairs. Writes remain name-scoped.", "`false`"],
+      ["`copyNode`", "Kubernetes Node name string or `\"\"`.", "Places eligible workers on a common node. Verify topology and capacity. Fixed placement can restrict recovery.", "`\"\"`. No chart-selected node."],
+      ["`parallelCopies`", "`auto` or integer 1–200 pairs. Fixed values above 1 require `copyNode`.", "Limits active pairs in one plan. Use 1 to serialize. Dashboard and placement limits can lower the actual count.", "`auto`. Computed from placement, capacity and pressure."]
+    ], notes:[
+      "With `auto`, K8ator submits an admission dry run for a worker with a read-only downward API volume. A 403 or 422 response can trigger a separate check of an ordinary worker. The ordinary worker must pass its own checks. An API outage, an unsafe mutation or a second refusal blocks the action. Set `true` if your policy requires the permit and should block on refusal. Set `false` to skip this optional startup mechanism.",
+      "The worker must receive its own write approval. A pending worker that never started can be eligible for bounded replacement after identity and attachment checks. This option does not authorize replaying an arbitrary interrupted write. Preserve both copies and consult recovery when a run stops.",
+      "Do not add built-in or unsupported types to `sharedFilesystems`. The runtime rejects `ext4`, `xfs`, `nfs`, `nfs4`, `cifs`, `smb`, `smb3`, `overlay`, `tmpfs` and `fuse` in this list. Additional approved kernel mounts require Linux ACL support on both sides, whole volumes, checked root identities and the appropriate writer controls. A list entry alone does not enable native NFSv4 ACLs or Windows security descriptors."
+    ]},
+    {group:"Helm chart", name:"Controller-wide admission limits", topics:["copySharing", "parallel", "performance"], rows:[
+      ["`copyBudget`", "Object with only `maxCopies`, `maxSwitches` and `businessHours` as optional keys.", "Shares admission limits across this controller's plans.", "`{}`. No extra budget cap."],
+      ["`copyBudget.maxCopies`", "Integer 1–100000 active copy pairs.", "Caps simultaneous copies across plans. Smaller capacity and plan limits still apply.", "Absent. No configured all-day copy ceiling."],
+      ["`copyBudget.maxSwitches`", "Integer 1–100000 concurrent switches.", "Caps claim switches across plans. Eligible raw groups also use slots for independent checks.", "Absent. No configured shared switch ceiling."],
+      ["`copyBudget.businessHours`", "Object containing exactly the four fields below.", "Applies a time-dependent copy ceiling. Does not change the switch ceiling.", "Absent. No time-based cap."],
+      ["`copyBudget.businessHours.days`", "Nonempty list of unique ISO weekday integers, Monday `1` through Sunday `7`.", "Sets the UTC start days. Overnight intervals belong to the start day.", "Required with `businessHours`."],
+      ["`copyBudget.businessHours.startUTC`", "Quoted 24-hour UTC string `\"HH:MM\"`, `\"00:00\"`–`\"23:59\"`.", "Includes the specified starting minute.", "Required with `businessHours`."],
+      ["`copyBudget.businessHours.endUTC`", "Quoted 24-hour UTC string `\"HH:MM\"`, distinct from `startUTC`.", "Excludes this ending minute. An earlier time crosses midnight.", "Required with `businessHours`."],
+      ["`copyBudget.businessHours.maxCopies`", "Integer 1–100000 active pairs.", "Limits new copy admissions inside the interval. The smaller configured ceiling wins.", "Required with `businessHours`."]
+    ], notes:[
+      "The optional `copyBudget` object defaults to `{}`. Without it the controller still adapts to node capacity, API latency and storage progress. A budget limits admission across participating plans under this controller. Separate controllers and standalone workers can consume additional resources.",
+      "A limit changes new admissions. Running helpers can finish and a partially switched claim must be reconciled. A ceiling of 1 for switches does not ensure that only one application stops at a time. An eligible group switches at most eight names concurrently. Storage and API pressure can lower the effective number. To prevent new work entirely, coordinate submissions and schedules with the operator. Zero is not a valid budget."
+    ]},
+    {group:"Helm chart", name:"Worker identities and metadata", topics:["workerAccess"], rows:[
+      ["`fileOwnerNamespaces`", "List of names in `watchNamespaces`.", "Approves owner-preserving file workers running as UID 0 only in these trusted namespaces.", "`[]`. No namespace authorized."],
+      ["`fileWorkerServiceAccount`", "Existing dedicated DNS label up to 63 characters or `\"\"`. A name requires approved file owner namespaces.", "Selects a tokenless file worker identity. The chart does not create or authorize it.", "`\"\"`. No dedicated file account selected."],
+      ["`probeWorkerServiceAccount`", "Existing dedicated DNS label up to 63 characters or `\"\"`. Must differ from the file account when set.", "Selects a tokenless non-root account for probes, placement and applicable raw helpers.", "`\"\"`. No dedicated probe account selected."],
+      ["`rawDeviceOwnerNamespaces`", "Unique list of names in `watchNamespaces`.", "Creates a tokenless `k8ator-device-owner` account without role grants in each listed namespace. Allows eligible raw workers to open root-owned devices as UID 0.", "`[]`. No raw owner exception."],
+      ["`verifySELinuxLabels`", "Boolean `true` or `false`. Enabling requires `fileWorkerServiceAccount`.", "Checks uniform visible inode labels for eligible ext4 or XFS moves. Does not set labels. Incompatible with the Unix network path.", "`false`"]
+    ], notes:[
+      "Use different DNS labels up to 63 characters for the probe and file accounts. Neither can be `default`. Keep `k8ator-device-owner` separate when raw ownership is enabled. The file and probe accounts and their admission rules are site responsibilities. An approved account does not guarantee that the worker can read or reproduce every inode. Test data access independently."
+    ]},
+    {group:"Helm chart", name:"Workload owners and reconcilers", topics:["apps", "gitops", "scale"], rows:[
+      ["`workloadPolicies`", "List of objects, one per approved workload.", "Authorizes specific workload or manager changes. Repeated entries for one owner are ambiguous.", "`[]`. No policy entries."],
+      ["`workloadPolicies[].namespace`", "Name from `watchNamespaces`.", "Identifies the namespace shared by the workload and its manager.", "Required per entry."],
+      ["`workloadPolicies[].kind`", "`Deployment` or `StatefulSet`.", "Selects the workload type. StatefulSet policy grants additional template replacement permissions.", "Required per entry."],
+      ["`workloadPolicies[].name`", "Exact workload name, a DNS subdomain up to 253 characters with labels up to 63 characters.", "Scopes the operation to the intended workload.", "Required per entry."],
+      ["`workloadPolicies[].manager`", "Object describing a supported manager.", "Authorizes the named reconciler. Coordinate external repositories separately.", "Absent. No manager authorized by this entry."],
+      ["`workloadPolicies[].manager.kind`", "`HelmRelease` or a compatible alphanumeric custom kind. `Application` and `Kustomization` are rejected.", "Chooses the manager API profile.", "Required with `manager`."],
+      ["`workloadPolicies[].manager.name`", "Exact resource name, a DNS subdomain up to 253 characters with labels up to 63 characters.", "Scopes additional read and patch rights to this manager.", "Required with `manager`."],
+      ["`workloadPolicies[].manager.classPath`", "Dotted path under `spec`. Segments contain letters, digits, underscores or hyphens. Exclude roots `suspend` and `paused`. HelmRelease requires `values.` followed by the path.", "Identifies an existing storage class field. Omit the `spec.` prefix.", "Required with `manager`."],
+      ["`workloadPolicies[].manager.group`", "Dotted DNS API group outside reserved groups. No `.k8s.io` suffix for custom groups.", "Identifies the API group for a custom manager.", "Required for custom managers. HelmRelease uses `helm.toolkit.fluxcd.io`."],
+      ["`workloadPolicies[].manager.version`", "Served API version such as `v1`, `v1alpha1` or `v2beta3`. Use digits after `v` and after an optional `alpha` or `beta`.", "Selects the served manager API version.", "Required for custom managers. HelmRelease uses `v2`."],
+      ["`workloadPolicies[].manager.plural`", "Lowercase plural, at least two characters, starting with a letter and continuing with letters or digits.", "Names the API resource for manager RBAC and requests.", "Required for custom managers. HelmRelease uses `helmreleases`."]
+    ], notes:[
+      "`workloadPolicies` defaults to `[]`. Each entry authorizes one named workload in a watched namespace. Use one migration per managed workload. Repeated entries for the same workload are ambiguous.",
+      "For HelmRelease, K8ator uses `helm.toolkit.fluxcd.io/v2` and the `helmreleases` resource. Custom managers must support the expected pause and observed-generation behavior. No path in this chart grants Git repository access. Resolve external reconciliation outside K8ator."
+    ]},
+    {group:"Helm chart", name:"SMB coordination", topics:["smbSetup", "portableSmb", "private"], rows:[
+      ["`privateHandoffs`", "Boolean `true` or `false`.", "Creates the handoff queue ConfigMap and scoped Role and RoleBinding. A queue alone cannot move a share.", "`false`"],
+      ["`smbCoordinator`", "Mapping of the fields below.", "Configures the optional coordinator, separate from the SMB worker.", "Packaged settings below, disabled."],
+      ["`smbCoordinator.enabled`", "Boolean `true` or `false`. Requires `privateHandoffs: true` when enabled.", "Deploys one Linux AMD64 coordinator replica.", "`false`"],
+      ["`smbCoordinator.image`", "Nonempty image reference string with approved tag or digest.", "Chooses the coordinator independently of `image.tag` and worker digests.", "`ghcr.io/wagz123/k8ator-coordinator:0.2.0`"],
+      ["`smbCoordinator.serviceAccount`", "Existing dedicated ServiceAccount name in the release namespace. Exclude `default` and `k8ator-controller`.", "Supplies the separately authorized coordinator identity.", "`\"\"`. Required when enabled."],
+      ["`smbCoordinator.siteSecret`", "Name of an existing immutable Secret in the release namespace.", "Supplies the `site.json` policy. Enter only the resource name.", "`\"\"`. Required when enabled."],
+      ["`smbCoordinator.stateClaim`", "Name of an existing dedicated writable PVC in the release namespace.", "Persists private state. The non-root coordinator must create and reopen a mode `0700` directory.", "`\"\"`. Required when enabled."]
+    ], notes:[
+      "This workflow assumes that the selected application in this cluster is the only writer. The administrator must exclude direct clients and other clusters. Worker and verifier identities are separate from storage administration accounts. Verify controller, executor, storage and network access before submitting an action."
+    ]},
+    {group:"Helm installation", name:"Base values example", topics:["helm"],
+      intro:"The complete Helm values reference lists every chart field, including nested policies. This small starting set is enough to check which namespaces the controller can reach, who can open the console and which image it will run.", rows:[
+      ["`watchNamespaces`", "List of distinct existing workload namespace names. Use `[ledger]` for this example.", "Creates scoped access to each trusted workload namespace. Keep the controller in a separate namespace.", "Required. The empty list prevents rendering."],
+      ["`operators`", "List of `kind` and `name` objects, using Kubernetes `User` or `Group` principals.", "Grants console discovery and port forwarding. The example grants one named user access.", "`[]`. Arrange access separately."],
+      ["`image.repository`", "Repository string without a tag or digest.", "Selects the controller and core worker repository.", "`ghcr.io/wagz123/k8ator`"],
+      ["`image.smbRepository`", "Repository string without a tag or digest.", "Selects the separate SMB worker repository.", "`ghcr.io/wagz123/k8ator-smb`"],
+      ["`image.tag`", "Quoted registry tag such as `\"0.2.0\"`.", "Selects the core and SMB worker version unless the corresponding digest is supplied.", "`\"\"` resolves to `0.2.0` for this chart."],
+      ["`image.pullPolicy`", "`Always`, `IfNotPresent` or `Never`.", "Controls image retrieval. With `Never` the image must already be on the node.", "`IfNotPresent`"],
+      ["`image.pullSecrets`", "List of distinct registry Secret names.", "Adds references in each applicable Pod's own namespace.", "`[]`"],
+      ["`parallelCopies`", "`auto` or integer 1–200. Values above 1 need `copyNode`.", "Sets a per-plan copy ceiling.", "`auto`"],
+      ["`filesystemStartupRecovery`", "`auto`, `true` or `false`.", "Probes for, requires or skips the startup write permit on supported POSIX workers.", "`auto`"]
+    ]},
+    {group:"Helm installation", name:"Helm 3 install flags", topics:["helm"],
+      intro:"These flags apply to the Helm 3 install command. Run `helm install --help` on your client to check its version and waiting behavior.", rows:[
+      ["`-n, --namespace`", "Kubernetes namespace name such as `k8ator-system`.", "Places the Helm release and controller in a dedicated namespace.", "Helm's configured namespace, otherwise the current context namespace or `default`. Specify it explicitly."],
+      ["`--create-namespace`", "Boolean flag.", "Creates the release namespace if needed. Workload namespaces must already exist.", "Off. The release namespace must exist."],
+      ["`-f, --values`", "Path to a YAML values file or URL. Repeat for overlays.", "Merges configuration in order. Later entries can replace earlier lists.", "Chart values alone. This chart requires workload namespaces."],
+      ["`--wait`", "Boolean flag.", "Waits for installation readiness checks. Verify actual access and inventory afterward.", "Off in Helm 3 unless another flag enables waiting."],
+      ["`--timeout`", "Duration such as `5m` or `300s`.", "Bounds Helm's waits for Kubernetes operations. It does not set a migration deadline.", "`5m0s`"]
+    ]},
+    {group:"Helm installation", name:"Fixed Pod resources", topics:["helm", "controller", "capacity"],
+      intro:"The following fields describe the rendered Deployments in chart 0.2.0. The chart provides no values override for them. Check the admitted Pods for any namespace policy changes. Allow additional space for temporary workers and state claims.", rows:[
+      ["`spec.replicas`", "Fixed integer count for each enabled Deployment.", "Runs one controller and, when enabled, one separate SMB coordinator.", "`1` per enabled component."],
+      ["`nodeSelector`", "Required node label matches set by each template.", "Restricts placement. Verify your image supports the node architecture.", "Linux for the controller. Linux AMD64 for the optional coordinator."],
+      ["`resources.requests.cpu`", "Fixed Kubernetes CPU quantity in the controller container. `1000m` equals one CPU.", "Reserves scheduling capacity for the controller.", "`50m` for the controller. No coordinator CPU request in the chart."],
+      ["`resources.requests.memory`", "Fixed memory quantity in the controller container, measured in binary mebibytes.", "Sets the memory request used for placement.", "`64Mi` for the controller. No coordinator memory request in the chart."],
+      ["`resources.limits`", "Container CPU and memory limit map.", "A namespace LimitRange can supply limits or require explicit settings. Inspect admission results before proceeding.", "Absent from both chart Deployments."]
+    ]},
+    {group:"Dashboard", name:"Inventory filters and selection", topics:["inventory", "search", "namespace", "classFilter", "mode", "pick"],
+      intro:"These are the initial settings in a fresh session. Inventory filters also limit Export JSON. They do not clear earlier selections.", rows:[
+      ["Search inventory", "Text, case insensitive.", "Matches substrings in claim, namespace, PV, class, Pod, workload, driver and label data.", "Empty. Include all matches."],
+      ["Filter by namespace", "One watched namespace or All namespaces.", "Narrows the displayed claims to one namespace.", "All namespaces."],
+      ["Filter by StorageClass", "Listed class, Classless or All classes.", "Finds claims with a specific class or with no class.", "All classes."],
+      ["Filter by volume mode", "Filesystem, Block or All modes.", "Separates mounted filesystems from raw devices.", "All modes."],
+      ["Source selection", "Checkboxes for eligible claims. Select 1–200 in one namespace for a group plan.", "Select all takes visible eligible claims. Select workload can include claims hidden by the filters.", "None selected. Choose at least one."]
+    ]},
+    {group:"Dashboard", name:"Destination fields", topics:["plan", "destination", "target", "stage", "existing", "auto", "mapping"],
+      intro:"For a new plan, choose where the bytes will go before setting the outage policy. If you reopen a draft or reselect a claim, check any choices the dashboard retained.", rows:[
+      ["Destination type", "StorageClass, Existing PVC or Available manual PV for one source.", "Chooses dynamic provisioning, a named staging claim or a manual reservation.", "StorageClass."],
+      ["Target StorageClass", "Exact class from the cluster list.", "Required to create a new dynamic target. For an existing staging claim check its bound class.", "No class selected. A bulk row with an existing target can use its bound class."],
+      ["Staging PVC", "Unique PVC name in the source namespace. Use lowercase DNS subdomain syntax, up to 253 characters.", "Names the temporary destination. A source cannot serve as a target or share a target with another source.", "Computed as `{pvc}-stage`. The dashboard shortens long names and tries `-stage-2`, `-stage-3` and so on for known collisions."],
+      ["Namespace", "Source namespace name.", "Scopes an existing destination claim. Cross-namespace moves are outside this workflow.", "Source namespace."],
+      ["Existing staging PVC", "Exact name of a distinct, compatible, unused Bound PVC.", "Selects the approved destination by name. Check its UID independently.", "Required for Existing PVC."],
+      ["Automatically create and bind missing target PVCs", "Checkbox on eligible managed plans.", "Allows missing claims to be requested when you submit. For network shares, connect storage before confirming the pair.", "Checked where creation is available."]
+    ]},
+    {group:"Dashboard", name:"Bulk edits", topics:["bulk", "pattern", "remove"],
+      intro:"Only visible checked rows receive Apply to checked. Supply a class, a naming pattern or both.", rows:[
+      ["Filter selected PVCs", "Case-insensitive substring.", "Matches namespace, PVC, source class, PV or workload in the plan.", "Empty. Show all rows."],
+      ["Filter by volume mode", "All modes, Filesystem or Block.", "Restricts the rows available to the bulk edit.", "All modes."],
+      ["Bulk edit selection", "Per-row checkbox or check all visible PVCs.", "Skips unchecked rows during an edit. Review still includes them.", "All rows checked."],
+      ["Target StorageClass", "One listed class or Leave as set.", "Applies the same class to the checked, visible rows.", "Leave as set."],
+      ["Pattern for checked PVCs", "Text containing `{pvc}`, such as `{pvc}-new`. Each result must be a valid, unique PVC name.", "Replaces each occurrence of the token with the source claim name.", "Blank. Keep the current staging names."]
+    ]},
+    {group:"Dashboard", name:"Application controls", topics:["apps", "scale", "scaleName", "evictions", "owners", "gitops"],
+      intro:"For each writer, record who will stop it and confirm who can bring it back. Set copy options and run limits before review.", rows:[
+      ["Have K8ator stop an app", "Checkbox for one claim.", "Requests scale-down of the selected workload before the offline copy or final sync.", "Unchecked. You stop writers."],
+      ["Workload", "Eligible listed owner, or a Deployment name when the text field is shown.", "Identifies the single workload to scale down. Confirm the exact kind and name.", "First eligible choice when enabled. Enter the name if there is no list."],
+      ["Stop writers for an app", "I will stop this app or K8ator will stop this app for each eligible group owner.", "Assigns responsibility across all claims used by the owner.", "I will stop this app."],
+      ["Stop a standalone Pod gracefully", "Checkbox per eligible standalone Pod.", "Requests eviction before final copy. Save its definition and arrange recreation separately.", "Unchecked. You stop that Pod."],
+      ["Pause the service that manages the app", "Checkbox when a manager is authorized.", "Requests a pause of the approved reconciler. Coordinate any other writers separately.", "Unchecked."],
+      ["Approved workload", "A workload in this namespace with a configured manager policy.", "Identifies which workload's manager to pause.", "First eligible policy when pause is enabled. Verify the selection."]
+    ]},
+    {group:"Dashboard", name:"Copy method and run settings", topics:["plan", "method", "online", "offline", "runId", "parallel", "copySharing", "startRun"],
+      intro:"The dashboard calculates the available methods from the selected volumes, their current consumers and the controller's policy. After changing a mapping, review the method again. An earlier choice may now be blocked.", rows:[
+      ["Copy method", "One-pass copy or Two-stage copy when available.", "Determines when writers must stop. Check the storage requirements for the selected profile.", "On a fresh plan, one pass for Unix network storage. Otherwise two stages when eligible, then one pass if available. Blocked if neither works."],
+      ["Run ID", "For portable IDs use 1–40 lowercase letters, digits or hyphens, beginning and ending with a letter or digit.", "Identifies this operation. Preserve the same ID for status, evidence and recovery.", "Managed review generates `move-` plus a time-based suffix. Enter an ID in workflows that require one explicitly."],
+      ["Concurrent copies", "Automatic or Manual on managed multi-claim plans.", "Shares capacity or caps this plan. Controller limits and placement still apply.", "Automatic."],
+      ["Maximum copies for this plan", "Whole number from 1 through the smaller of the pair count and the controller plan maximum, up to 200.", "Caps simultaneous copy pairs. Switches have a separate limit.", "Required with Manual. Automatic computes the available concurrency."]
+    ]},
+    {group:"Dashboard", name:"Open an existing run", topics:["lookup", "history", "executor", "manage", "private"],
+      intro:"Selecting Open run in history fills in the identity. For a manual lookup, use the saved values from the original submission.", rows:[
+      ["Namespace", "Exact watched workload namespace.", "Locates the original run alongside its claims.", "Required for lookup."],
+      ["Run ID", "Exact recorded identifier.", "Fetches the saved run and its current status.", "Required for lookup. Never generate a new ID for recovery."],
+      ["Executor namespace", "Exact executor namespace for a private NFS, SMB or two-node handoff.", "Routes status lookup to the private workflow. Use that workflow for subsequent actions.", "Blank for an ordinary controller run."]
+    ]},
+    {group:"Dashboard", name:"Time fields", topics:["schedule", "reschedule", "cancel", "smbGroup"],
+      intro:"The browser converts local time to UTC. A nonexistent local minute during a clock change fails validation. For a repeated hour, check the saved UTC instant directly.", rows:[
+      ["Schedule migration or final sync", "Checkbox on an eligible plan. Reserve an available manual PV first.", "Defers the one-pass start or the final stage of a two-stage migration.", "Unchecked. One pass can start on submission. A two-stage plan needs a later final action."],
+      ["Start copy or Final sync", "Future date and time in the browser's local time zone, to the minute, for example `2030-05-20T22:30`.", "Opens the start window for the chosen operation.", "Required when scheduling is enabled."],
+      ["Local time for Reschedule", "New future local date and time.", "Changes an existing pending group window when you submit the change.", "No replacement. The existing time remains in effect until changed or cancelled."],
+      ["Start window", "Fixed duration of 900 seconds for the dashboard schedule.", "Limits how late a scheduled action can start. It does not limit copy duration.", "15 minutes. No duration field."],
+      ["Stop the application at", "Optional future local date and time on a ready SMB stage or final action.", "Defers the requested stop. A stop more than 15 minutes late is skipped. Switch and restart require separate approvals.", "Blank. Start when ready."]
+    ]},
+    {group:"Storage", name:"Single reservation fields", topics:["manual", "manualName", "uid", "version"],
+      intro:"All eight JSON fields are required. Use nonempty strings up to 253 characters, with the tighter limits below. The browser can fill several from the current inventory. The service checks these identities again, so a recreated object with the same name needs fresh review.", rows:[
+      ["`namespace`", "Lowercase DNS label, at most 40 characters on this endpoint.", "Scopes both PVCs. The dashboard takes it from the source.", "Required."],
+      ["`runId`", "Lowercase DNS label, 1–40 characters. Start and end with a letter or digit.", "Identifies this reservation. Keep the same value during checks.", "Required."],
+      ["`sourceClaim`", "Source PVC name in DNS subdomain form.", "Identifies the bound claim being migrated.", "Required. Selected in Inventory."],
+      ["`sourceUid`", "Current source PVC `metadata.uid` string.", "Detects replacement of the source PVC.", "Required. Read from inventory."],
+      ["`destinationClaim`", "Distinct staging PVC name in DNS subdomain form.", "Names the claim that will reserve the volume.", "Required in JSON. The dashboard can suggest a name."],
+      ["`destinationPv`", "Available PV name in DNS subdomain form.", "Selects an existing retained volume by name.", "Required."],
+      ["`destinationPvUid`", "Exact PV `metadata.uid` string.", "Pins the chosen destination object.", "Required."],
+      ["`destinationPvResourceVersion`", "Exact PV `metadata.resourceVersion` string. Treat it as opaque text.", "Detects changes since the PV was inspected.", "Required."]
+    ]},
+    {group:"Storage", name:"Batch reservation inputs", topics:["manualRows", "manual"],
+      intro:"For a batch supply five fields per line in this order. Spaces, commas or tabs separate the fields. The pasted order is `sourceClaim destinationClaim destinationPv destinationPvUid destinationPvResourceVersion`. Use the same formats as for a single reservation. The dashboard adds source identities and prepares the batch in two steps.", rows:[
+      ["`namespace`", "One workload namespace, a DNS label up to 40 characters.", "Applies to every source and staging claim in the batch.", "Required. Filled from the selection."],
+      ["`runId`", "DNS label up to 40 characters.", "Identifies the batch. The service derives a separate ID for each row from pinned identities and batch context.", "Required. The dashboard sends `reserve-mapped`."],
+      ["`rows`", "Array of 1–200 objects. Each contains the five pasted fields plus `sourceUid` and `sourcePvUid`.", "Requires unique claims and target volumes. Select opted-in sources and keep destinations separate from every source.", "Required. No empty batch."],
+      ["`rows[].sourceUid`", "Current source PVC UID string, 1–253 characters.", "Pins the selected claim independently of its name.", "Required. Filled from inventory."],
+      ["`rows[].sourcePvUid`", "Current source PV UID string, 1–253 characters.", "Pins the underlying volume separately from the PVC.", "Required. Filled from inventory."],
+      ["`execute`", "JSON boolean `false` or `true`.", "False reviews mappings. True requests actual reservations after confirmation.", "Required. The dashboard reviews with `false` first."]
+    ]},
+    {group:"Storage", name:"Online copies and group snapshots", topics:["online", "groupPoint", "seedClass", "clone"],
+      intro:"A temporary copy isolates the online read. A recovery snapshot is a separately retained point for the group.", rows:[
+      ["Use temporary CSI copies while applications run", "Checkbox for a qualified two-stage CSI path.", "Reads an isolated clone or snapshot restore. Check driver approval, binding mode and quota first.", "Off for eligible direct reads. Selected and locked if isolation is required and available. Otherwise online work can be blocked."],
+      ["VolumeSnapshotClass (optional)", "Compatible snapshot class name with Delete policy.", "Uses a snapshot and restore for each temporary copy.", "Blank. Direct PVC cloning when temporary copies are enabled."],
+      ["Keep a recovery snapshot of all source disks together", "Checkbox for an eligible CSI group with at least two sources.", "Requests a retained group recovery point before final copy.", "Unchecked."],
+      ["VolumeGroupSnapshotClass", "Exact compatible group snapshot class name.", "Selects the driver policy for the whole recovery point.", "Required if the group snapshot is selected."]
+    ]},
+    {group:"Storage", name:"Separate snapshot planner", topics:["snapshot", "snapClass", "snapUid", "restoreUid"],
+      intro:"Use the inspector's planning controls when an administrator handles snapshot and restore creation. This planner always needs a class.", rows:[
+      ["Step", "Plan snapshot, Plan restored claim or Verify restored binding.", "Chooses the next artifact or identity check.", "Plan snapshot."],
+      ["Run ID", "DNS label, 1–40 lowercase letters, digits or internal hyphens.", "Connects all three steps to one operation.", "Required for each step."],
+      ["VolumeSnapshotClass", "Name of the approved class matching the source driver.", "Identifies the snapshot policy to check.", "Required for each step."],
+      ["Snapshot UID", "Observed `metadata.uid` of the created snapshot.", "Verifies the snapshot identity for restore planning and binding review.", "Required for the second and third steps. Omitted for the first."],
+      ["Restored claim UID", "Observed `metadata.uid` of the restored PVC.", "Checks the actual restored binding before use.", "Required only for the third step."]
+    ]},
+    {group:"Storage", name:"Filesystem options and confirmations", topics:["links", "unixNfs", "profile"],
+      intro:"The available controls depend on the bound pair. Changing a binding or permissions profile can clear earlier confirmations.", rows:[
+      ["Preserve links", "Checkbox for supported ext4 or XFS disks, or links and Linux POSIX ACLs for eligible NFS.", "Requests link-aware scanning and reproduction. Confirm that both ends can represent the required metadata.", "Off on an ordinary disk or Unix-mode NFS plan. The shared POSIX and native ACL paths enable link handling as part of their profile."],
+      ["Both sides are shares", "Checkbox for two eligible administrator-approved kernel mounts.", "Chooses the shared POSIX path for whole independent volumes with Linux ACLs.", "Unchecked."],
+      ["Preserve native NFSv4 access lists", "Checkbox for two compatible NFS shares.", "Preserves ordered rules with matching identities. Requires hard-link support and excludes symbolic links and separate audit lists.", "Unchecked. No native ACL preservation."],
+      ["Permissions confirmation", "Checkbox for the stated permissions, ownership, link and file restrictions on the bound pair.", "Confirms the data fits the selected profile. Read the text again after changing options.", "Unchecked. Required before a network copy."],
+      ["Writer confirmation", "Checkbox confirming that only the planned applications will write.", "Records the operator's exclusion of outside clients. The controller cannot fence those clients.", "Unchecked. Required before a network copy."]
+    ]},
+    {group:"Storage", name:"Raw destination controls", topics:["block", "fence", "rawRecovery"],
+      intro:"The capacity policy applies to the actual device sizes. Check both devices independently even if their PVC requests match.", rows:[
+      ["Destination capacity or Target geometry", "Same size (`exact`) or zero and verify extra space (`zero-tail`).", "Requires matching capacity or explicitly clears and verifies a larger tail. Neither option accepts a smaller target.", "`exact`. Require the same size."],
+      ["External writers stopped", "Checkbox for a manual iSCSI LUN where offered.", "Confirms every outside writer has been stopped or fenced for the selected devices. Keep that protection in place.", "Unchecked. Do not proceed where required until verified."]
+    ]},
+    {group:"Controller", name:"Admission settings", topics:["copySharing", "parallel"],
+      intro:"Use the complete chart reference to check the nested fields. The first three limits count different operations. A lower plan limit or current capacity can further reduce throughput.", rows:[
+      ["`parallelCopies`", "`auto` or integer 1–200. Above 1 requires `copyNode`.", "Sets the per-plan copy ceiling. The dashboard can lower the maximum.", "`auto`. Calculated from current conditions."],
+      ["`copyBudget.maxCopies`", "Integer 1–100000 active pairs.", "Caps new copy admissions across controller plans.", "Absent. Adaptive limits still apply."],
+      ["`copyBudget.maxSwitches`", "Integer 1–100000 simultaneous switches.", "Caps switch admission independently of copy capacity.", "Absent. No additional shared switch ceiling."],
+      ["`copyBudget.businessHours`", "Object with unique ISO days 1–7, distinct UTC `HH:MM` start and end strings and integer `maxCopies` from 1 to 100000.", "Applies the smaller copy ceiling during the selected interval. Switches keep their own limit.", "Absent. No time-based cap."]
+    ]},
+    {group:"Controller", name:"State volume sizing", topics:["capacity", "classless", "stage", "smbRecovery"],
+      intro:"Use these generated PVC fields to plan quota. Only `stateStorageClass` is a chart setting. These are separate from application data, the coordinator's private state claim and any worker-local scratch space.", rows:[
+      ["`stateStorageClass`", "Filesystem StorageClass name or the empty string. Choose immediate binding for SMB ledgers.", "Selects state storage. Confirm the class can provision a fresh claim where the plan runs.", "`\"\"`. The two workflows resolve it differently below."],
+      ["Run state `storageClassName`", "Computed class name or explicitly empty string.", "Places the group's filesystem state on the chosen class.", "First filesystem member's target class, otherwise `\"\"` for classless storage."],
+      ["Run state `resources.requests.storage`", "Computed byte quantity with a 512 MiB minimum.", "Requests the larger of 512 MiB and four times the plan's scan scratch estimate.", "`512Mi` if the estimate is absent."],
+      ["SMB ledger `storageClassName`", "Class name when specified.", "Places a separate resume ledger for the volume pair.", "Field omitted when no state class is configured. Kubernetes can assign its default class."],
+      ["SMB ledger `resources.requests.storage`", "Computed byte quantity with a 64 MiB minimum.", "Requests the larger of 64 MiB and four times the index byte estimate.", "`64Mi` if the estimate is absent."],
+      ["`accessModes`", "Fixed list `[ReadWriteOnce]` for both generated claims.", "Requires placement that supports access from one node at a time.", "`[ReadWriteOnce]`"],
+      ["`volumeMode`", "Filesystem storage for both claims.", "Provides a mounted directory for persistent progress records.", "Explicit `Filesystem` for run state. Kubernetes supplies `Filesystem` for the SMB ledger."]
+    ]},
+    {group:"SMB", name:"SMB site policy", topics:["smbSetup", "smbRecovery"],
+      intro:"The coordinator reads `site.json` from its immutable Secret. Use JSON booleans and only the supported keys. Keep this policy private. The Helm fields select the Secret and coordinator image. The site file also names the two worker images separately.", rows:[
+      ["`kubernetesOnly`", "Boolean `true` only.", "Selects the in-cluster protection model. Do not add server administration settings.", "Required."],
+      ["`console`", "String equal to the controller release namespace.", "Identifies the handoff queue's namespace.", "Required."],
+      ["`namespaces`", "Nonempty object mapping each approved watched workload namespace to its actual UID string. Exclude the console namespace.", "Detects replaced or terminating namespaces. Copy the current UID from Kubernetes.", "Required."],
+      ["`servers`", "Object keyed by canonical literal IP address, with one configuration per server.", "Restricts shares and data accounts to approved endpoints.", "Required."],
+      ["`exclusive`", "Boolean `true` after independently excluding outside writers.", "Confirms that only the selected application can write.", "Required for admission."],
+      ["`fullEnumeration`", "Boolean `true` after testing visibility throughout both trees.", "Confirms the migration accounts can enumerate the full tree.", "Required for admission."],
+      ["`sameSecurityDomain`", "Boolean `true` after checking identity compatibility.", "Confirms owners and access rules retain their meaning on the new share.", "Required for admission."],
+      ["`excludeLocalDomains`", "Array of nonempty server-local SID domain strings. Use `[]` only after confirming no exclusions apply.", "Identifies local security domains to exclude from portable identities.", "Required for discovery and copy."],
+      ["`image`", "Complete approved core image reference string with a tag or digest.", "Names the core helper image in the generated route.", "Required. No inheritance from Helm."],
+      ["`smbImage`", "Complete approved SMB worker image reference string with a tag or digest.", "Names the SMB data worker in the generated route.", "Required. No inheritance from Helm."],
+      ["`workerRecovery`", "Boolean `true` or `false`.", "Enables recovery for eligible interrupted workers after isolation checks.", "`true`"],
+      ["`twoStage`", "Boolean `true` or `false`.", "Offers an online seed before the stopped final copy where eligible.", "`false`"],
+      ["`trustOutOfService`", "Boolean `true` or `false`. Enable only with a trusted power-off procedure.", "Allows a qualifying out-of-service NoExecute taint and node state to serve as shutdown evidence. A missing node or timeout is insufficient.", "`false`. No taint-based recovery approval."],
+      ["`targets`", "Object mapping approved namespaces to arrays of reserved target definitions.", "Can create a PVC for an already reserved static share. It cannot create the share itself.", "Absent. No target creation from slots."]
+    ]},
+    {group:"SMB", name:"SMB servers and accounts", topics:["smbAccess", "smbSetup"],
+      intro:"Under `servers`, replace `<ip>` with the literal address. Each server entry has exactly four keys. The three account objects share the same fields. Substitute `mover`, `auditor` or `denied` for `<role>`. Keep application access in the separate node-stage Secret.", rows:[
+      ["`servers.<ip>.shares`", "Object mapping watched namespaces to lists of exact whole-share names.", "Allows each namespace to use only the named shares on this endpoint.", "Required per server."],
+      ["`servers.<ip>.mover`", "Data account object.", "Performs migration reads and writes.", "Required per server."],
+      ["`servers.<ip>.auditor`", "Separate data account object.", "Checks the result independently.", "Required per server."],
+      ["`servers.<ip>.denied`", "Separate negative-test account object.", "Verifies access is denied as expected.", "Required per server."],
+      ["`<role>.username`", "Nonempty string. All three roles and the application need distinct usernames even after trimming and case folding.", "Selects the data identity for the role.", "Required for each role."],
+      ["`<role>.password`", "Nonempty private string stored only in the protected policy.", "Authenticates the role. Exclude the policy from diagnostics and examples.", "Required for each role."],
+      ["`<role>.authProtocol`", "`negotiate`, `ntlm` or `kerberos`. Check endpoint and environment support.", "Chooses the SMB authentication protocol for this account.", "`negotiate`"]
+    ]},
+    {group:"SMB", name:"SMB target reservations", topics:["portableSmb", "smbSetup"],
+      intro:"Use these entries only when `targets` is configured. Each slot in `targets.<namespace>[]` names a prearranged share. The destination PV must be Available and retained with a claim reference for the future PVC and no claim UID.", rows:[
+      ["`sourceUid`", "Source PVC UID string.", "Finds the approved source claim in this namespace.", "Required per slot."],
+      ["`sourcePvUid`", "Bound source PV UID string.", "Checks which volume backs the source.", "Required per slot."],
+      ["`claim`", "Unique destination PVC name, a Kubernetes DNS subdomain.", "Names the staging claim the coordinator can create.", "Required per slot."],
+      ["`pv`", "Destination PV name, a Kubernetes DNS subdomain.", "Selects the reserved retained volume.", "Required per slot."],
+      ["`pvUid`", "Destination PV UID string.", "Rejects a replacement volume under the same name.", "Required per slot."],
+      ["`loginUid`", "UID string of the immutable destination node-stage login Secret.", "Pins the application's approved login for the target in this namespace.", "Required per slot."]
+    ]},
+    {group:"SMB", name:"SMB claim annotations and PV settings", topics:["smbAccess", "smbGroup", "portableSmb"],
+      intro:"The first two fields belong under PVC `metadata.annotations`. The remaining fields describe the static PV's `spec`. Both shares must use matching mount options and independent backing.", rows:[
+      ["`k8ator.example/group-cutover`", "Exact string `opt-in` on each approved claim.", "Makes a claim eligible for discovery.", "Absent. No approval."],
+      ["`k8ator.example/smb-pair`", "Use one unique string on exactly two approved claims in the namespace.", "Groups the claim used by one Deployment with its unused partner.", "Empty grouping key. Unlabelled opted-in claims can be grouped together, so set a unique value."],
+      ["`csi.driver`", "CSI driver name in DNS subdomain form.", "Identifies the approved SMB driver.", "Required."],
+      ["`csi.volumeHandle`", "Nonempty driver volume identifier, distinct on the two PVs.", "Pins a volume in the driver.", "Required."],
+      ["`csi.volumeAttributes.source`", "`//<literal-IP>/<share>`. Share name 1–80 letters, digits, underscores, hyphens or dots with no leading dot.", "Names one whole share. Other attributes and subpaths are refused.", "Required."],
+      ["`csi.fsType`", "`cifs` or an empty string.", "Selects the SMB filesystem. Only the supported static layout is accepted.", "Treated as `cifs` by the binding check."],
+      ["`csi.readOnly`", "Boolean `false` for this path.", "Allows access under the approved login and server policy.", "`false`"],
+      ["`csi.nodeStageSecretRef`", "Object with `name` and `namespace` strings for the immutable application login Secret.", "References the login in the application namespace.", "Both fields required."],
+      ["`mountOptions`", "Array containing `vers=3.1.1` and `seal`. Optional unique keys include `cache=none` or `cache=strict`, numeric `actimeo`, `uid` or `gid`, four-digit octal `file_mode` or `dir_mode` starting with 0, `nosuid`, `nodev` and `noexec`.", "Requires encrypted SMB 3.1.1. Extra options or repeated keys fail validation.", "Both mandatory options required. No additional options supplied by K8ator."]
+    ]},
+    {group:"Kubernetes examples", name:"Claim settings", topics:["capacity", "claims", "classes"],
+      intro:"Read each path below relative to the PVC's `spec`. These are Kubernetes PVC settings. The omitted values describe Kubernetes behavior before site-specific admission rules. Use the values shown in the exercise to reproduce it.", rows:[
+      ["`storageClassName`", "Exact StorageClass name or `\"\"` for classless storage. Supply two real dynamic classes here.", "Selects the provisioner and storage policy. The sample names are placeholders.", "Kubernetes may assign the current or a later default class. An explicit `\"\"` opts out."],
+      ["`accessModes`", "List of supported modes. Kubernetes defines `ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` and `ReadWriteOncePod`. Use only `[ReadWriteOnce]` here.", "Requests the mounting capability for the pair. Support varies by driver and migration profile.", "Required. No automatic access mode."],
+      ["`volumeMode`", "`Filesystem` or `Block`. This writer needs `Filesystem`.", "Exposes a directory tree or a raw device to the workload.", "`Filesystem`"],
+      ["`resources.requests.storage`", "Positive storage quantity, such as `1Gi` (1,073,741,824 bytes). Check minimums and quota.", "Requests per-claim capacity. Keep both requests equal in the exercise and check usable space after formatting.", "Required. Set `1Gi` or a suitable larger size for each claim."]
+    ]},
+    {group:"Kubernetes examples", name:"Application CPU and memory", topics:["capacity", "apps"],
+      intro:"Paths are relative to the `writer` container. These are small Kubernetes resource requests and limits for the sleeping test process. Check the admitted Pod because namespace defaults and quotas can change the result.", rows:[
+      ["`resources.requests.cpu`", "CPU quantity in cores or millicores, with a minimum increment of `1m`. The writer asks for `5m`, or 0.005 CPU.", "Reserves CPU for scheduling. A request alone does not impose a CPU ceiling.", "A policy may supply it. Otherwise inherits a specified CPU limit, or has no CPU request."],
+      ["`resources.requests.memory`", "Byte quantity such as `8Mi`. One MiB is 1,048,576 bytes.", "Reserves memory for scheduling. The exercise requests less than the limit.", "A policy may supply it. Otherwise inherits the memory limit, `32Mi` here, if set."],
+      ["`resources.limits.memory`", "Memory quantity at least as large as the request. The example uses `32Mi`.", "Sets the memory ceiling. Exceeding it can lead to termination.", "No container memory limit unless policy sets one."],
+      ["`resources.limits.cpu`", "CPU quantity at least as large as the request, such as `100m`.", "Caps CPU usage through throttling when enforced. The exercise leaves this field out.", "No container CPU limit unless policy sets one."]
+    ]},
+    {group:"Kubernetes examples", name:"Deployment and Pod settings", topics:["apps", "owners"],
+      intro:"The Deployment owns the Pod template. The identity and volume settings below are under `spec.template.spec`. Keep the sample's Pod security settings in place when substituting an approved image.", rows:[
+      ["`spec.replicas`", "Nonnegative integer. Use `1` for this writer and `0` during a controlled stop.", "Sets the number of desired writer Pods.", "`1`"],
+      ["`spec.strategy.type`", "`Recreate` or `RollingUpdate`.", "The example uses `Recreate` to replace old Pods before creating new ones on template updates. Confirm shutdown separately during migration.", "`RollingUpdate`"],
+      ["`spec.selector.matchLabels`", "Map of label keys and values matching the Pod template labels.", "Associates the Deployment with its Pods. Use the unique application label from the manifest.", "A matching selector is required for this Deployment."],
+      ["`automountServiceAccountToken`", "Boolean `true` or `false`.", "The sample uses `false` because the writer needs no Kubernetes token.", "Inherits the ServiceAccount setting. Normally enabled if neither specifies a value."],
+      ["`securityContext.runAsNonRoot`", "Boolean `true` or `false`.", "Enforces a non-root process for the writer when true.", "Unset. No non-root requirement from this field."],
+      ["`securityContext.runAsUser`", "Numeric user ID. Use `10001` here.", "Sets the writer's process UID. Check that it can create and reopen files.", "Image user unless overridden by policy."],
+      ["`securityContext.runAsGroup`", "Numeric group ID. Use `10001` here.", "Sets the writer's primary group.", "Runtime default."],
+      ["`securityContext.fsGroup`", "Numeric group ID. Use `10001` here.", "Adds a supplemental group and may adjust permissions on supported volumes.", "No special volume group assigned by this field."],
+      ["`securityContext.fsGroupChangePolicy`", "`OnRootMismatch` or `Always`.", "For supported volumes, the exercise requests ownership changes only when the root differs. A CSI driver handling ownership can apply its own behavior.", "`Always` where Kubernetes manages these changes."],
+      ["`volumes[].persistentVolumeClaim.claimName`", "Exact PVC name in the Pod namespace.", "Mounts the original application claim name, `invoice-data`. Keep the staging claim unused.", "Required per PVC volume."],
+      ["`volumeMounts[].mountPath`", "Absolute path in the container, here `/data`.", "Makes the named volume available to the test process.", "Required for each mount."]
+    ]},
+    {group:"Kubernetes examples", name:"Two-volume mappings", topics:["mapping", "mount"],
+      intro:"Keep the writer's resources and security settings the same as in the one-claim exercise. For each pair use the same claim settings. The fields below tie the two source claims to different paths on a single Pod.", rows:[
+      ["`metadata.name`", "Distinct PVC names in `pvc-practice`. This lab uses `orders-live`, `orders-next`, `audit-live` and `audit-next`.", "Distinguishes the two live claims from their staging partners.", "Required for these named manifests."],
+      ["`spec.storageClassName`", "An existing compatible dynamic StorageClass name for each PVC.", "Use the source class for both live claims and the destination class for both staging claims.", "Kubernetes can choose a default class. Set all four explicitly here."],
+      ["`spec.resources.requests.storage`", "Positive per-claim quantity. Use `1Gi` each, or increase all four equally.", "Requests at least 4 GiB total in this example. Additional temporary copies and state require separate quota.", "Required on every PVC."],
+      ["`volumes[].name`", "Unique DNS label in the Pod. Use `orders` and `audit`.", "Links each Pod volume to its corresponding mount by name.", "Required per volume."],
+      ["`volumes[].persistentVolumeClaim.claimName`", "Exact source name, `orders-live` or `audit-live`.", "Binds each application path to its live PVC in this namespace.", "Required per PVC volume."],
+      ["`volumeMounts[].name`", "An existing Pod volume name, `orders` or `audit`.", "Selects the volume to expose at a path.", "Required per mount."],
+      ["`volumeMounts[].mountPath`", "Absolute path, `/orders` or `/audit`.", "Keeps the order file and the audit record on separate volumes.", "Required per mount."],
+      ["`volumeMounts[].readOnly`", "Boolean `true` or `false`.", "Controls whether the writer can change files on this mount. Both paths need writes for the late edit.", "`false`"]
+    ]},
+    {group:"Offline installation", name:"Offline image test Pod", topics:["images"],
+      intro:"Read these fields under `spec` in the test Pod. The image pull policy here belongs to the probe. Check the chart's registry settings separately. Kubernetes assigns pull defaults when the object is created.", rows:[
+      ["`nodeSelector`", "Map of node labels. Use `kubernetes.io/os: linux` and the exact `kubernetes.io/hostname` label value.", "Requires all listed labels to match. Run once for each eligible node when testing preloads.", "No selector from the Pod. Placement could miss the node under test."],
+      ["`containers[].image`", "Full reviewed repository reference with version tag or digest.", "Names the actual image to import. Repeat with the appropriate command for other image roles.", "Required for this standalone probe."],
+      ["`containers[].imagePullPolicy`", "`Never`, `IfNotPresent` or `Always`.", "Use `Never` to test a preload. Use `Always` to check mirror access even if layers are cached.", "`IfNotPresent` for the sample's versioned tag or a digest. `Always` for `latest` or an untagged image without a digest."],
+      ["`imagePullSecrets`", "List of objects with a `name` for each registry Secret in the probe namespace.", "Supplies access to private mirrors.", "No explicit references. The ServiceAccount may supply them."],
+      ["`serviceAccountName`", "Existing ServiceAccount name in this namespace.", "Selects the identity whose admission and image access are under test.", "`default`"],
+      ["`automountServiceAccountToken`", "Boolean `true` or `false`.", "The example sets `false` so the import test does not receive an API token.", "Inherits the ServiceAccount setting, normally enabled."],
+      ["`restartPolicy`", "`Never`, `OnFailure` or `Always`.", "The example uses `Never` so a failed attempt stays visible and a successful import can finish.", "`Always`"],
+      ["`containers[].command`", "Array of executable and argument strings. No implicit shell.", "Replaces the image entrypoint with a short import check. Keep this explicit to avoid starting the normal service.", "Image entrypoint."]
+    ]},
+    {group:"Worker plan", name:"Worker plan JSON fields", topics:["worker", "filename", "profile"],
+      intro:"The copy, sync and final commands read the same UTF-8 JSON object. In the table, `claims[]` means each object in the array. The lab uses a regular image file for `Block`. Leave real devices out of this exercise.", rows:[
+      ["`name`", "String of 1–63 lowercase ASCII letters, digits, dots or hyphens. Start and end with a letter or digit.", "Select the plan directory under `--staging`. Here `books` gives `staging/books`. Reuse this name for later passes.", "Required."],
+      ["`parallelism`", "JSON integer from `1` through `32`.", "Limit concurrent claim workers for this pass. The lab sets `2` for two claims. Dashboard concurrency is separate.", "`2`."],
+      ["`claims`", "Nonempty JSON array of objects, one per source.", "Group the directories or images for this pass. Each namespace and claim name pair must be unique.", "Required."],
+      ["`claims[].namespace`", "String of 1–63 lowercase ASCII letters, digits, dots or hyphens. Start and end with a letter or digit.", "Group claims under a namespace. Both local entries use `training`.", "Required per claim."],
+      ["`claims[].name`", "String of 1–63 lowercase ASCII letters, digits, dots or hyphens. Start and end with a letter or digit.", "Identify the source within its namespace. The lab uses `invoices` and `journal`.", "Required per claim."],
+      ["`claims[].mode`", "Case-sensitive string `Filesystem` or `Block`.", "Copy a directory tree for `Filesystem` or compare and copy the entire byte range for `Block`.", "Required per claim."],
+      ["`claims[].source`", "Path string, absolute or relative to the worker’s current directory. Use an existing directory for `Filesystem` or a regular image file or Linux block device for `Block`.", "Read the named source. The lab uses absolute paths to `invoices` and `journal.img`. Keep all path components free of symlinks.", "Required per claim."],
+      ["`claims[].fidelity`", "For `Filesystem`, use `posix` or, for disposable fixtures only, `fixture-content-only`.", "Select filesystem checks. The lab uses `posix`. Content-only fixtures require `--fixture-content-only` on each pass. The worker rejects native `nfs4` and `smb` profiles in this workflow.", "Required for `Filesystem`. Omit for `Block`, which uses whole-device bytes."]
+    ]},
+    {group:"CLI", name:"Command syntax", topics:["worker"],
+      intro:"Run `python3 -m k8ator COMMAND --help` to check the full syntax. Uppercase words stand for values. Enter positional arguments in the order shown.", rows:[
+      ["`COMMAND`", "One subcommand from Choose a command.", "Select the operation. Put its arguments after the command name.", "Required unless requesting top-level help."],
+      ["`-h`, `--help`", "Flag without a value, before or after the command name.", "Before a command, print general help. After its name, print help for that command. Both exit without running the operation.", "Off. Normal command processing."]
+    ]},
+    {group:"CLI", name:"serve", topics:[],
+      intro:"Starts the web process on `127.0.0.1`. The startup message prints the actual URL. An explicit `--state` overrides the environment setting.", rows:[
+      ["`--port`", "Integer TCP port. Choose a free port from `1` to `65535`. Use `0` for an OS-assigned port.", "Listen on `127.0.0.1`. Choose a known port such as `18083` to open the viewer in a browser.", "`8080`."],
+      ["`--local`", "Flag without a value.", "Show saved passes without contacting Kubernetes. Use outside a controller environment.", "Off. The server initializes a Kubernetes client."],
+      ["`--state`", "Directory path, absolute or relative to the working directory.", "Read run records here. Use the same path you supplied to the worker’s `--state`.", "Inherits `K8ATOR_STATE` if set. Otherwise uses `state` in the working directory."]
+    ]},
+    {group:"CLI", name:"copy", topics:["worker"],
+      intro:"Seeds a new stage. Use a fresh area for each new plan. In `Filesystem` mode, select a fidelity profile explicitly. The example worker plan uses `posix`. In `Block` mode, use a disposable image file for practice. Real device access requires a separately controlled procedure.", rows:[
+      ["`PLAN`", "Path to a UTF-8 JSON worker plan.", "Identify the sources, claim names, modes and fidelity for the initial binding.", "Required."],
+      ["`--state`", "Directory path, separate from the stage and every source.", "Write private pass records for the viewer.", "Required. No `K8ATOR_STATE` fallback."],
+      ["`--staging`", "Worker-owned directory path with mode `0700` or `0750`.", "Create a new plan subdirectory for the binding and staged payloads.", "Required."],
+      ["`--fixture-content-only`", "Flag without a value.", "Permit `fidelity` set to `fixture-content-only` for disposable data. Does not change a `posix` claim.", "Off. A plan requesting content-only staging is refused."]
+    ]},
+    {group:"CLI", name:"sync", topics:["worker"],
+      intro:"Refreshes an already bound stage. Reuse the original plan and both directory paths. K8ator rechecks the binding before copying. Entries removed from the source can disappear from its staged tree. A stage is therefore unsuitable as the only backup.", rows:[
+      ["`PLAN`", "Path to a UTF-8 JSON worker plan.", "Reuse the original plan. The worker checks each claim against the saved binding before refreshing the stage.", "Required."],
+      ["`--state`", "Directory path, separate from the stage and every source.", "Keep the refresh report with the initial run records.", "Required. No `K8ATOR_STATE` fallback."],
+      ["`--staging`", "Original worker-owned staging root directory path, mode `0700` or `0750`.", "Select the parent of the plan directory that contains `binding.json`. Keep that file intact.", "Required."],
+      ["`--fixture-content-only`", "Flag without a value.", "Permit `fidelity` set to `fixture-content-only` for disposable data. Does not change a `posix` claim.", "Off. A plan requesting content-only staging is refused."]
+    ]},
+    {group:"CLI", name:"final", topics:["worker"],
+      intro:"Runs the final comparison and update of an existing stage. Stop or isolate all writers and complete application-specific flushing first. The command itself has no application shutdown or PVC switch step. A `read-compare` report describes the bytes read and compared during that pass. It cannot establish point-in-time consistency while another client writes.", rows:[
+      ["`PLAN`", "Path to a UTF-8 JSON worker plan.", "Reuse the original plan after writers stop. The final pass can update staged data.", "Required."],
+      ["`--state`", "Directory path, separate from the stage and every source.", "Keep the final report with the initial run records.", "Required. No `K8ATOR_STATE` fallback."],
+      ["`--staging`", "Original worker-owned staging root directory path, mode `0700` or `0750`.", "Select the parent of the plan directory that contains `binding.json`. Keep that file intact.", "Required."],
+      ["`--fixture-content-only`", "Flag without a value.", "Permit `fidelity` set to `fixture-content-only` for disposable data. Does not change a `posix` claim.", "Off. A plan requesting content-only staging is refused."]
+    ]},
+    {group:"CLI", name:"inspect-nfs4", topics:[],
+      intro:"Inspects the root of one already mounted NFSv4 export. Supply both endpoint options together or omit both. A parent mount above the selected folder is insufficient. The worker checks the exact mountpoint, filesystem root and negotiated version. It does not mount anything.", rows:[
+      ["`MOUNTPOINT`", "Local path to the exact root of a mounted NFSv4 export.", "Read metadata on this root without walking the tree.", "Required."],
+      ["`--server`", "Server name or address exactly as shown in the mount source, without the export path.", "Match the server portion of the expected endpoint.", "Unset. Required with `--export`."],
+      ["`--export`", "Absolute export path beginning with `/`, such as `/exports/ledger`.", "Match the server-side export path. The local mount directory can have a different name.", "Unset. Required with `--server`."]
+    ]},
+    {group:"CLI", name:"read-nfs4-tree", topics:[],
+      intro:"Reads the supported tree and fingerprints content and native metadata. Use the complete mount source in `--expected-export`, including the colon between the server and path. This differs from the separate server and export options on the root probe. A full traversal can generate substantial storage traffic. Schedule it accordingly.", rows:[
+      ["`MOUNTPOINT`", "Local path to the exact root of a mounted NFSv4 export.", "Start a recursive fingerprint of the supported files and directories.", "Required."],
+      ["`--expected-export`", "Exact `SERVER:/PATH` string from the mount source.", "Check the mounted endpoint before traversing it.", "Required."],
+      ["`--hard-links`", "Flag without a value.", "Include the topology of regular-file hard links within the export.", "Off. A multiply linked regular file blocks the scan."],
+      ["`--selinux-labels`", "Flag without a value.", "Require and fingerprint persistent per-file SELinux labels on a qualifying NFSv4.2 mount.", "Off. Labels are unassessed."]
+    ]},
+    {group:"CLI", name:"capture-nfs4-binding", topics:[],
+      intro:"Captures a static NFS filesystem pair as JSON, including the namespace UID, reciprocal claim and PV identities, exports, access modes, classes and capacities. Use two distinct whole exports with unambiguous endpoints. The destination must be writable, preserve the required access modes and have at least the source capacity. A CSI volume handle alone does not establish a static export identity.", rows:[
+      ["`--namespace`", "Existing namespace with a lowercase DNS label, 1–40 characters.", "Locate both PVCs and record the namespace UID.", "Required."],
+      ["`--run-id`", "Unique lowercase DNS label, 1–40 characters.", "Identify this capture in the binding and related guards.", "Required."],
+      ["`--source-claim`", "Bound PVC name, a DNS subdomain of up to 253 characters.", "Select the original static NFS filesystem claim.", "Required."],
+      ["`--destination-claim`", "Different bound PVC name, a DNS subdomain of up to 253 characters.", "Select the writable staging export through its PVC.", "Required."]
+    ]},
+    {group:"CLI", name:"render-nfs4-guard", topics:[],
+      intro:"Reads a binding JSON file and prints a Kubernetes `List` containing admission policies and their bindings. Use a separate trusted executor namespace and a named service account. Review the resources and covered names, controller exceptions and service-account identity. Rendering makes no cluster changes.", rows:[
+      ["`BINDING`", "Path to a captured binding JSON file. Use the output of `capture-nfs4-binding` for NFS.", "Identify the namespace UID and both claim and volume names to protect.", "Required."],
+      ["`--executor-namespace`", "Kubernetes namespace name distinct from the workload namespace. Use a DNS label of at most 63 characters.", "Identify the trusted namespace for the executor.", "Required."],
+      ["`--executor-account`", "ServiceAccount name in the executor namespace, a DNS subdomain of up to 253 characters.", "Select the exact executor identity for the admission policies.", "Required."]
+    ]},
+    {group:"CLI", name:"stage-nfs4-tree", topics:[],
+      intro:"This command writes the target export. Use only for an individually reviewed native NFS staging procedure. `SOURCE` and `TARGET` are exact local mountpoints. The two export options identify their expected mount sources. The source must be read-only, the destination writable and empty, and the filesystems distinct.", rows:[
+      ["`SOURCE`", "Exact local mountpoint of the read-only NFSv4 source.", "Read the original tree and compare it again after staging.", "Required."],
+      ["`TARGET`", "Exact local mountpoint of a different, empty, writable NFSv4 filesystem.", "Receive the staged files and metadata. This export will be modified.", "Required."],
+      ["`--source-export`", "Exact source mount string `SERVER:/SOURCE_PATH`.", "Confirm the original endpoint before copying.", "Required."],
+      ["`--target-export`", "Exact destination mount string `SERVER:/TARGET_PATH`.", "Confirm a different destination endpoint before writing.", "Required."],
+      ["`--binding`", "Path to the intact JSON file from `capture-nfs4-binding`.", "Recheck the live claim identities before and after this pass. Include the binding in the receipt.", "Unset. Mount checks still apply. No Kubernetes binding check."],
+      ["`--hard-links`", "Flag without a value.", "Preserve and verify regular-file link groups within the export.", "Off. A multiply linked regular file blocks staging."],
+      ["`--selinux-labels`", "Flag without a value.", "Preserve and verify persistent per-file SELinux labels on qualifying NFSv4.2 mounts.", "Off. Labels are unassessed."]
+    ]},
+    {group:"CLI", name:"verify-nfs4-stage", topics:[],
+      intro:"Reads the exact source and target through fresh read-only mounts on a verification client distinct from the staging clients. Use the intact staging receipt as the third argument. The verifier takes the expected exports, hard-link scope and label scope from that receipt. A receipt containing a Kubernetes binding also triggers live identity checks.", rows:[
+      ["`SOURCE`", "Fresh read-only mountpoint for the original export, with attribute caching disabled.", "Read the source through an independent client and check it against the receipt.", "Required."],
+      ["`TARGET`", "Fresh read-only mountpoint for the staged export, with attribute caching disabled.", "Independently compare the target to the source and recorded evidence.", "Required."],
+      ["`RECEIPT`", "Path to the complete JSON receipt from `stage-nfs4-tree`.", "Recover expected endpoints, staging client addresses, metadata scope and any Kubernetes binding to recheck.", "Required."]
+    ]},
+    {group:"CLI", name:"capture-remote-block", topics:[],
+      intro:"Captures a pair of node-pinned local raw block volumes on different nodes. Both claims and PVs must use Block mode and `ReadWriteOnce`. Alongside the common capture requirements, the destination must have `k8ator.example/stream-target` set to the exact run ID. Verify that this dedicated device can be overwritten before authorizing any later operation.", rows:[
+      ["`--namespace`", "Existing namespace with a lowercase DNS label, 1–40 characters.", "Locate both PVCs and record the namespace UID.", "Required."],
+      ["`--run-id`", "Unique lowercase DNS label, 1–40 characters.", "Identify this run. Must match the destination’s `k8ator.example/stream-target` annotation.", "Required."],
+      ["`--source-claim`", "Bound PVC name, a DNS subdomain of up to 253 characters.", "Select the source node’s raw `Block` claim.", "Required."],
+      ["`--destination-claim`", "Different bound PVC name, a DNS subdomain of up to 253 characters.", "Identify the dedicated target block device on the other node.", "Required."],
+      ["`--block-geometry`", "`exact` or `zero-tail`.", "Require equal capacities or a strictly larger destination whose extra range must be zeroed and verified.", "`exact`."]
+    ]},
+    {group:"CLI", name:"capture-remote-files", topics:[],
+      intro:"The local PV path must be a direct child of `/var/lib/k8ator-local/` with a name of 1–126 characters. Start with a lowercase ASCII letter or digit. The remaining characters may also include dots, underscores and hyphens.", rows:[
+      ["`--namespace`", "Existing namespace with a lowercase DNS label, 1–40 characters.", "Locate both PVCs and record the namespace UID.", "Required."],
+      ["`--run-id`", "Unique lowercase DNS label, 1–40 characters.", "Identify this run. Must match the destination’s `k8ator.example/stream-target` annotation.", "Required."],
+      ["`--source-claim`", "Bound PVC name, a DNS subdomain of up to 253 characters.", "Select the source node’s local `Filesystem` claim.", "Required."],
+      ["`--destination-claim`", "Different bound PVC name, a DNS subdomain of up to 253 characters.", "Identify the dedicated target filesystem on the other node.", "Required."]
+    ]},
+    {group:"CLI", name:"issue-remote-block-tls", topics:[],
+      intro:"Creates private material on disk. This specialist helper accepts the captured two-node block or file binding. It requires OpenSSL with the necessary Ed25519 support. Choose a private parent directory and a new child directory that does not already exist. The tool creates separate `source` and `sink` folders containing a private key, leaf certificate and CA certificate for each role. The certificates are short-lived, with a one-day validity period.", rows:[
+      ["`BINDING`", "Path to intact JSON from `capture-remote-block` or `capture-remote-files`.", "Derive the run-specific source and sink certificate names from the captured pair.", "Required."],
+      ["`NEW_DIRECTORY`", "Path to a new directory under an existing private parent.", "Create separate `source` and `sink` directories for the certificates and keys. An existing output directory is refused.", "Required."]
+    ]},
+    {group:"CLI", name:"render-remote-block", topics:[],
+      intro:"Prints one part of a two-node transfer as a Kubernetes `List`. The binding selects block or file handling. The command renders resources locally. Running those resources is a separate operation with real effects.", rows:[
+      ["`BINDING`", "Path to intact JSON from `capture-remote-block` or `capture-remote-files`.", "Select the endpoints, node placement, transfer mode and expected identities.", "Required."],
+      ["`PART`", "One of `prepare`, `serve`, `copy` or `verify`.", "Choose one set of resources to print. See the effects below.", "Required."],
+      ["`--image`", "Nonempty worker image reference without whitespace.", "Use the trusted worker build matching the release.", "Required."],
+      ["`--operator`", "Exact Kubernetes username of the migration operator, without whitespace.", "Match the principal allowed to submit the named destination Pods under the guard.", "Required."],
+      ["`--uid`", "Positive integer.", "Set the non-root user ID for the worker.", "Required."],
+      ["`--gid`", "Positive integer.", "Set the worker’s primary group ID.", "Required."],
+      ["`--device-gid`", "Positive integer.", "Set the supplemental group ID needed for device or filesystem access.", "Required."],
+      ["`--api-address`", "One literal IPv4 or IPv6 address per occurrence. Repeat for more addresses.", "Allow API traffic to these hosts on TCP ports `443` and `6443` in the rendered egress policy.", "Empty list. At least one required for `prepare`. Unused for other parts."],
+      ["`--dns-address`", "One literal IPv4 or IPv6 address per occurrence. Repeat for more addresses.", "Allow DNS traffic to these hosts on TCP and UDP port `53` in the rendered egress policy.", "Empty list. At least one required for `prepare`. Unused for other parts."]
+    ], notes:[
+      "`prepare` • Admission guards, scoped RBAC, configuration, service and network policies. At least one API address and one DNS address are required for this part.",
+      "`serve` • Reads the source on its pinned node and serves the approved transfer.",
+      "`copy` • Can write the destination when the rendered resource runs. Review the direction, operator and expected storage identities.",
+      "`verify` • Requests an independent read-only comparison. Preserve the resulting verification receipt."
+    ]},
+    {group:"CLI", name:"render-split-block-handoff", topics:[],
+      intro:"Produces a guarded handoff resource list for an independently verified two-node block or filesystem pair. Supply the captured binding and the verification JSON. A copy receipt is insufficient. The reader proof must match that binding's generation, cover the selected data, report matching digests and report zero differing or written bytes. Larger raw targets also need the complete zero-tail readback.", rows:[
+      ["`BINDING`", "Path to intact JSON from `capture-remote-block` or `capture-remote-files`.", "Select the captured pair for the handoff.", "Required."],
+      ["`VERIFICATION`", "Path to the successful independent `verify` JSON for this binding.", "Prove that the same generation was read back without differences or writes.", "Required."],
+      ["`PART`", "One of `prepare`, `rebind`, `finish` or `abort`.", "Render one step for review. Check the journal and the guardrails below.", "Required."],
+      ["`--executor-namespace`", "Kubernetes namespace name distinct from the workload namespace. Use a DNS label of at most 63 characters.", "Identify the trusted namespace for the executor.", "Required."],
+      ["`--executor-account`", "ServiceAccount name in the executor namespace, a DNS subdomain of up to 253 characters.", "Select the exact executor identity for the admission policies.", "Required."],
+      ["`--image`", "Nonempty worker image reference without whitespace.", "Use the matching trusted build for the handoff and readback.", "Required."],
+      ["`--uid`", "Positive integer.", "Set the non-root user ID for the reader.", "Required."],
+      ["`--gid`", "Positive integer.", "Set the reader’s primary group ID.", "Required."],
+      ["`--device-gid`", "Positive integer.", "Set the supplemental group ID needed for device or filesystem access.", "Required."],
+      ["`--exclusive-host-access`", "Required flag without a value.", "Declare dedicated volumes and exclusion of all outside writers. Verify host access independently before making this declaration.", "Required. Omission stops rendering."]
+    ], notes:[
+      "`prepare` • Review the read-only aliases, permissions, guards and executor identities. Check that the plan covers the intended pair exclusively.",
+      "`rebind` • Can replace a live claim binding. Require confirmed isolation, a tested backup, the correct verification generation and an approved recovery plan.",
+      "`finish` • Requires the protected post-bind readback and journal authorization before releasing guards. Recheck destination placement.",
+      "`abort` • Only for an eligible interrupted handoff before binding mutation or release. It cannot undo a completed switch."
+    ]}
+  ];
   const dialog = document.createElement('dialog');
   dialog.id = 'helpDialog';
   dialog.setAttribute('aria-label','K8ator help');
@@ -817,40 +1293,172 @@
       <button type="button" class="helpClose" aria-label="Close help" autofocus>Close <span aria-hidden="true">×</span></button>
     </header>
     <div class="helpTools">
-      <input type="search" placeholder="Search help, e.g. shared folder" aria-label="Search help" autocomplete="off">
+      <input type="search" placeholder="Search help and parameters" aria-label="Search help" autocomplete="off">
       <div><button type="button" data-topic="start">Getting started</button>
         <button type="button" data-topic="support">What’s supported</button>
-        <button type="button" data-topic="terms">Glossary</button></div>
+        <button type="button" data-topic="terms">Glossary</button>
+        <button type="button" data-parameters>Parameters</button></div>
     </div>
     <div class="helpBody" tabindex="0" role="region" aria-labelledby="helpTitle">
       <h2 id="helpTitle" aria-live="polite"></h2>
-      <section><p></p><h3>What to do</h3><div class="helpSteps"></div>
+      <section><p></p><div class="helpQuick"></div><h3>What to do</h3><div class="helpSteps"></div>
         <aside><h3>What to watch for</h3><p></p></aside>
         <div class="helpRelated"></div></section>
+      <div class="helpReference" hidden></div>
       <div class="helpMatches"></div>
     </div>`;
   document.body.append(dialog);
   const find = selector => dialog.querySelector(selector);
   const input = find('input'), title = find('h2'), matches = find('.helpMatches');
   const body = find('.helpBody'), steps = find('.helpSteps');
-  let original, origin;
+  const reference = find('.helpReference');
+  let original, origin, current;
   // Search help copy only. Reading the live document would index names,
   // identifiers and form contents, including information hidden by filters.
   const index = Object.entries(topics).map(([id, parts]) =>
     ({id, name:parts[0], text:parts.join(' ').toLowerCase()}));
-  function topicButton(key, label = topics[key][0]) {
+  // Build this index once. Contextual links and searches use the same data.
+  const parameterIndex = references.map(({group, name, rows}, id) => ({
+    id, name:group+' · '+name,
+    rows:rows.map(row => (group+' '+name+' '+row.join(' ')).toLowerCase())
+  }));
+  const searchRows = new WeakMap();
+  function navButton(action, key, label) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.dataset.topic = key;
+    button.dataset[action] = key;
     button.textContent = label;
     return button;
+  }
+  function topicButton(key, label = topics[key][0]) {
+    return navButton('topic',key,label);
+  }
+  function showPage(name, page) {
+    title.textContent = name;
+    find('section').hidden = page!=='topic';
+    reference.hidden = page!=='parameters';
+    reference.replaceChildren();
+    matches.replaceChildren();
+    dialog.scrollTop = body.scrollTop = 0;
+    for (const b of dialog.querySelectorAll('.helpTools button'))
+      b.setAttribute('aria-pressed', String(page==='parameters' ? b.hasAttribute('data-parameters') :
+        page==='topic' && b.dataset.topic===current));
+  }
+  function showParameters() {
+    input.value = '';
+    showPage('Parameter reference','parameters');
+    reference.append(topicButton(current, '← Back to '+topics[current][0]));
+    const groups = new Map();
+    references.forEach(({group, name}, id) => {
+      if (!groups.has(group)) {
+        const heading = document.createElement('h3');
+        heading.textContent = group;
+        const links = document.createElement('div');
+        links.className = 'helpGroup';
+        groups.set(group,links);
+        reference.append(heading,links);
+      }
+      groups.get(group).append(navButton('reference',id,name));
+    });
+  }
+  // Only code spans have special formatting. Never interpret a parameter,
+  // example value or search term as HTML.
+  function addCellText(cell, text) {
+    text.split('`').forEach((part, i) => {
+      if (i%2===0) cell.append(part);
+      else {
+        const code = document.createElement('code');
+        // Allow dotted keys and registry paths to wrap at natural breaks.
+        part.split(/(?<=[./])/).forEach((piece, index) => {
+          if (index) code.append(document.createElement('wbr'));
+          code.append(piece);
+        });
+        cell.append(code);
+      }
+    });
+  }
+  function showReference(id, hits) {
+    const {group, name, intro, rows, notes=[]} = references[id];
+    showPage(group+' · '+name,'parameters');
+    input.value = '';
+    const back = document.createElement('div');
+    back.className = 'helpRelated';
+    back.append(topicButton(current, '← Back to '+topics[current][0]),
+      navButton('parameters','','All parameters'));
+    reference.append(back);
+    if (group==='Helm chart' || group==='Helm installation') {
+      const note = document.createElement('p');
+      addCellText(note,'Defaults apply to the public 0.2.0 chart. For other packages, check `helm show values` on your chart.');
+      reference.append(note);
+    }
+    if (intro) {
+      const context = document.createElement('p');
+      addCellText(context,intro);
+      reference.append(context);
+    }
+    if (hits && hits.length < rows.length) {
+      const filter = document.createElement('p');
+      filter.append(hits.length+' of '+rows.length+' parameters shown. ',
+        navButton('reference',id,'Show all '+rows.length));
+      reference.append(filter);
+    }
+    // Keep the native table structure when narrow screens stack the cells.
+    const table = document.createElement('table');
+    table.setAttribute('aria-labelledby','helpTitle');
+    table.setAttribute('role','table');
+    const head = table.createTHead(), content = table.createTBody();
+    for (const section of [head,content]) section.setAttribute('role','rowgroup');
+    const header = head.insertRow();
+    header.setAttribute('role','row');
+    for (const label of columns) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.setAttribute('role','columnheader');
+      th.textContent = label;
+      header.append(th);
+    }
+    for (const values of hits || rows) {
+      const tr = content.insertRow();
+      tr.setAttribute('role','row');
+      values.forEach((value, i) => {
+        const cell = document.createElement(i?'td':'th');
+        if (!i) cell.scope = 'row';
+        cell.setAttribute('role',i?'cell':'rowheader');
+        const label = document.createElement('span');
+        label.setAttribute('aria-hidden','true');
+        label.textContent = columns[i];
+        cell.append(label);
+        addCellText(cell,value);
+        tr.append(cell);
+      });
+    }
+    reference.append(table);
+    if (notes.length) {
+      const heading = document.createElement('h3');
+      heading.textContent = 'Usage notes';
+      reference.append(heading);
+      for (const note of notes) {
+        const p = document.createElement('p');
+        addCellText(p,note);
+        reference.append(p);
+      }
+    }
   }
   // Keep the original opener while following related topics or search hits.
   // It supplies both the return link and the focus target on dismissal.
   function showTopic(key) {
     const [name, intro, how, limit] = topics[key];
-    title.textContent = name;
-    find('section').hidden = false;
+    current = key;
+    showPage(name,'topic');
+    const quick = references.flatMap(({group, name, topics}, id) =>
+      topics.includes(key) ? [navButton('reference',id,group==='CLI'?'CLI · '+name:name)] : []);
+    if (key==='helm') quick.unshift(navButton('parameters','','Helm chart parameters'));
+    if (quick.length) {
+      const label = document.createElement('strong');
+      label.textContent = quick.length===1 ? 'Parameter table' : 'Parameter tables';
+      quick.unshift(label);
+    }
+    find('.helpQuick').replaceChildren(...quick);
     find('section h3').textContent = key==='terms' ? 'Common terms' :
       key==='support' ? 'Which procedure to use' : 'What to do';
     const links = (related[key] || []).filter(id => id!==original).map(id => topicButton(id));
@@ -869,33 +1477,45 @@
       return p;
     }));
     find('aside p').textContent = limit;
-    matches.replaceChildren();
     input.value = '';
-    dialog.scrollTop = body.scrollTop = 0;
-    for (const b of dialog.querySelectorAll('.helpTools button'))
-      b.setAttribute('aria-pressed', String(b.dataset.topic === key));
   }
   input.addEventListener('input', () => {
     const query = input.value.trim().toLowerCase();
     if (!query) return showTopic(original);
     const synonyms={rbac:'permission',scheduling:'schedul',scheduled:'schedul',images:'image',pvcs:'claim',pvc:'claim',k8s:'kubernetes',move:'mov',moving:'mov',folders:'folder',shutdown:'stop',permissions:'permission',restore:'restor',volumes:'volume',renamed:'name',rename:'name',pvs:'volume',apps:'app'};
     const words = query.split(/\s+/).map(w=>Object.hasOwn(synonyms,w)?synonyms[w]:w);
-    const items = index.filter(x => words.every(word => x.text.includes(word)))
-      .sort((a,b) => Number(b.name.toLowerCase().includes(query)) - Number(a.name.toLowerCase().includes(query))
-          || a.name.localeCompare(b.name));
-    for (const b of dialog.querySelectorAll('.helpTools button')) b.setAttribute('aria-pressed','false');
-    title.textContent = items.length ? items.length+' matching topic'+(items.length===1?'':'s') : 'No matches. Try a shorter search.';
-    find('section').hidden = true;
-    matches.replaceChildren(...items.map(item => topicButton(item.id)));
-    dialog.scrollTop = body.scrollTop = 0;
+    const items = index.filter(x => words.every(word => x.text.includes(word)));
+    // Match words in the same row. A word in one option's default must not
+    // accidentally qualify a different parameter in that table.
+    for (const item of parameterIndex) {
+      const hits = references[item.id].rows.filter((row,i) =>
+        item.rows[i].includes(query) || words.every(word => item.rows[i].includes(word)));
+      if (!hits.length) continue;
+      const exact = hits.some(row => row[0].replaceAll('`','').toLowerCase()===query);
+      items.push({...item,hits,exact});
+    }
+    // Prioritize exact setting names, then titles, then paragraph matches.
+    const rank = item => item.exact ? 2 : Number(item.name.toLowerCase().includes(query));
+    items.sort((a,b) => rank(b)-rank(a) || a.name.localeCompare(b.name));
+    const count = items.length;
+    showPage(count ? count+' matching result'+(count===1?'':'s') : 'No matches. Try a shorter search.','search');
+    for (const item of items) {
+      const button = item.hits ? navButton('reference',item.id,item.name) : topicButton(item.id);
+      if (item.hits) searchRows.set(button,item.hits);
+      matches.append(button);
+    }
   });
   dialog.addEventListener('click', event => {
     event.stopPropagation();
     const b = event.target.closest('button');
-    if (b?.dataset.topic) {
-      showTopic(b.dataset.topic);
-      body.focus({preventScroll:true});
-    } else if (b || event.target === dialog) dialog.close();
+    if (b?.dataset.topic) showTopic(b.dataset.topic);
+    else if (b?.hasAttribute('data-parameters')) showParameters();
+    else if (b?.hasAttribute('data-reference')) showReference(b.dataset.reference,searchRows.get(b));
+    else {
+      if (b || event.target === dialog) dialog.close();
+      return;
+    }
+    body.focus({preventScroll:true});
   });
   dialog.addEventListener('close', () => {
     // Background polling can replace the button that opened the dialog.

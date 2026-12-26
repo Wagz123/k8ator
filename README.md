@@ -2,6 +2,10 @@
 
 **Vendor-independent storage migration for Kubernetes.** Move application data between compatible StorageClasses or manually provisioned persistent volumes (PVs) and persistent volume claims (PVCs) within one cluster. The source and destination can use different storage vendors.
 
+K8ator 0.2.0 supports up to **200 PVCs per migration plan**. This enforced limit reflects how many claims we can currently validate together in the lab. We plan to raise it as testing expands.
+
+K8ator focuses on **container workloads**. We haven’t tested K8ator with KubeVirt virtual machines. KubeVirt provides its own [volume migration mechanisms](https://kubevirt.io/user-guide/storage/volume_migration/). Check the requirements for your KubeVirt version and storage configuration.
+
 Choose a target StorageClass to provision new storage, select an existing empty PVC, or reserve an available, retained PV for a new staging claim. Keep both claims in the same namespace. Check [storage compatibility](https://k8ator.deduplicated.space/docs/limits/) and [manual volume requirements](https://k8ator.deduplicated.space/docs/manual/) before you start.
 
 K8ator coordinates the copy, checks the destination and switches the application's original claim name to the new volume. **The replacement PVC has a new UID.** Review any application or controller that depends on the old UID.

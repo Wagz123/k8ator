@@ -126,6 +126,78 @@ async function inspect(label) {
   for(const key of keys) seen.add(key);
   clicks+=keys.length;views++;
 }
+async function inspectParameters() {
+  // Open every table through its public Help control. Check both the wide
+  // four-column layout and the narrow layout with visible field labels.
+  const columns=['Parameter','Input format and possible inputs','Description','Default if omitted'];
+  for (const width of [1440,320]) {
+    await page.setViewportSize({width,height:800});
+    await click('.helpTools [data-parameters]');
+    const result=await page.evaluate(({columns,width})=>{
+      const dialog=document.querySelector('#helpDialog');
+      const links=()=>dialog.querySelectorAll('.helpGroup [data-reference]');
+      const count=links().length, helm=[];
+      let rows=0;
+      for(let i=0;i<count;i++){
+        links()[i].click();
+        const table=dialog.querySelector('.helpReference table');
+        const name=dialog.querySelector('h2').innerText;
+        const headings=[...table.querySelectorAll('th[scope=col]')].map(th=>th.textContent);
+        if(JSON.stringify(headings)!==JSON.stringify(columns))throw Error(name+' headings');
+        if(!table.offsetWidth||dialog.querySelector('.helpBody').scrollWidth>dialog.querySelector('.helpBody').clientWidth)
+          throw Error(name+' overflow');
+        const records=table.tBodies[0].rows;
+        if(!records.length)throw Error(name+' missing rows');
+        for(const tr of records) {
+          rows++;
+          if(tr.cells.length!==4||tr.cells[0].scope!=='row')throw Error(name+' row');
+          for(const [n,cell] of [...tr.cells].entries()) {
+            const label=cell.querySelector('span[aria-hidden=true]');
+            if(label.textContent!==columns[n]||!!label.offsetWidth!==(width===320)||
+               !cell.textContent.slice(columns[n].length).trim()||cell.scrollWidth>cell.clientWidth+1)
+              throw Error(name+' invalid '+columns[n]);
+          }
+          if(name.startsWith('Helm chart · '))helm.push(tr.cells[0].textContent.slice(columns[0].length));
+        }
+        dialog.querySelector('.helpTools [data-parameters]').click();
+      }
+      return {count,rows,helm};
+    },{columns,width});
+    assert.equal(result.helm.length,52);
+    assert.equal(new Set(result.helm).size,52);
+    for (const key of ['operators[].kind','copyBudget.businessHours.days','workloadPolicies[].manager.classPath'])
+      assert.ok(result.helm.includes(key),key);
+    console.log(width+'px, '+result.count+' parameter tables, '+result.rows+' rows');
+  }
+  await page.fill('#helpDialog input','image.pullPolicy');
+  await click('.helpMatches [data-reference]');
+  const row=page.locator('.helpReference tbody tr').filter({hasText:'image.pullPolicy'});
+  assert.equal(await row.count(),1);
+  assert.deepEqual(await row.locator('td:first-of-type code').allTextContents(),['Always','IfNotPresent','Never']);
+  assert.equal(await row.locator('td:last-child code').textContent(),'IfNotPresent');
+  await click('.helpReference p [data-reference]');
+  assert.ok(await page.locator('.helpReference tbody tr').count()>1);
+  // Identical flags can have different omission rules in different commands.
+  for (const [command,rule] of [['serve',/Inherits/],['copy',/Required/]]) {
+    await page.fill('#helpDialog input','--state');
+    await page.getByRole('button',{name:'CLI · '+command,exact:true}).click();
+    assert.match(await page.innerText('.helpReference tbody td:last-child'),rule);
+  }
+  await page.fill('#helpDialog input','servers.<ip>.shares');
+  await click('.helpMatches button');
+  assert.equal(await page.locator('.helpReference tbody th code').textContent(),'servers.<ip>.shares');
+  assert.equal(await page.locator('.helpReference ip').count(),0);
+  await page.fill('#helpDialog input','destinationPvResourceVersion');
+  await click('.helpMatches button');
+  assert.match(await page.innerText('.helpReference tbody'),/Required/);
+  await page.fill('#helpDialog input','Fixed Pod resources');
+  await click('.helpMatches button');
+  assert.match(await page.innerText('.helpReference'),/no values override/);
+  assert.match(await page.innerText('.helpReference tbody'),/50m[\s\S]*64Mi/);
+  await click('.helpReference [data-topic=start]');
+  assert.match(await page.innerText('#helpTitle'),/first migration/);
+  await page.setViewportSize({width:1440,height:960});
+}
 try {
   await go('managed');
   await shot('inventory');
@@ -137,6 +209,7 @@ try {
   await click('.top .helpDot');
   assert.equal(await page.locator('#helpDialog .helpSteps p').count(),7);
   assert.match(await page.innerText('#helpDialog section'),/temporary installation during a migration project/);
+  await inspectParameters();
   seen.add('start');
   await click('.helpTools [data-topic=terms]');
   assert.match(await page.innerText('#helpDialog'),/unique identifier/);
@@ -171,6 +244,9 @@ try {
   await follow('support',/one Kubernetes cluster/);
   await follow('helm',/watchNamespaces/,/cloneDrivers/,/copyBudget/);
   await follow('images',/image.pullPolicy/,/IfNotPresent/,/ErrImageNeverPull/);
+  await click('.helpQuick [data-reference]');
+  assert.match(await page.innerText('.helpReference table'),/image\.pullSecrets/);
+  await click('.helpReference [data-topic=images]');
   await follow('workerAccess',/rawDeviceOwnerNamespaces/,/verifySELinuxLabels/);
   await follow('block',/sample sectors/,/entire disk/);
   await follow('rawRecovery',/first sector/,/another writer/);
