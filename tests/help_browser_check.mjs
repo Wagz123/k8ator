@@ -212,6 +212,14 @@ try {
   assert.match(await page.innerText('#helpDialog section'),/temporary installation during a migration project/);
   await inspectParameters();
   seen.add('start');
+  await page.fill('#helpDialog input','pvc pv metadata');
+  await click('.helpMatches [data-topic=metadataPreservation]');
+  assert.equal(await page.innerText('#helpTitle'),'PVC and PV metadata preservation');
+  assert.equal(await page.locator('.helpReference table').count(),2);
+  assert.equal(await page.locator('.helpReference .language-yaml').count(),6);
+  seen.add('metadataPreservation');
+  await click('.helpReference [data-topic=start]');
+  assert.match(await page.innerText('#helpTitle'),/first migration/);
   await page.fill('#helpDialog input','gitops compatibility');
   await click('.helpMatches [data-topic=workloadMatrix]');
   assert.match(await page.innerText('#helpTitle'),/Workload and GitOps compatibility matrix/);

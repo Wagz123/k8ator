@@ -238,6 +238,12 @@
       "Check every listed path and whether the app can write there. Include startup and temporary containers in your shutdown plan.",
       "The copy covers the volume, including files outside a mounted subfolder. Read-only here describes this connection only."
     ],
+    metadataPreservation: [
+      "PVC and PV metadata preservation",
+      "Check application labels, annotations, CSI driver prefixes and aliases, and binding controls.",
+      "Review the rebuilt claim and the destination volume separately.",
+      "A different or destination-only application key on the PV can stop the switch."
+    ],
     metadata: [
       "Labels, annotations and metadata",
       "Labels help apps find resources. Annotations hold extra instructions or descriptions. This view may list just their keys to protect private values.",
@@ -834,6 +840,143 @@
   // documentation and give every setting an explicit omission rule.
   // Keep the comparison separate from the four-column parameter reference.
   // The same cells appear in Before you begin on the documentation site.
+  const metadataGuide = {
+    "title": "PVC and PV metadata preservation",
+    "intro": [
+      "Before moving the shop’s orders, check the claim and both volumes. The app asks for a PersistentVolumeClaim (PVC) by name. A PersistentVolume (PV) identifies the storage behind that claim. A label such as `team: shop` can select resources. An annotation such as `example.org/backup: daily` can guide another service.",
+      "At cutover K8ator 0.2.1-beta.1 creates a new PVC with the original name and a new UID. It merges eligible source PV labels and annotations into the existing destination PV. The staging PVC keeps its own metadata until it is removed. These rules concern Kubernetes objects. Verify file permissions, ownership and contents separately."
+    ],
+    "reviewTitle": "Review the keys before approval",
+    "review": [
+      "Dashboard. Choose Review and expand Metadata changes for each mapping. Original PVC name shows source claim keys. Destination PV lists keys from the source volume for the proposed handoff. Read Preserve labels, Preserve annotations and Leave to storage controllers. The controls list also includes skipped keys.",
+      "Terminal. Use the read-only controller preview at `POST /api/migration-plan`. If you saved its response as `preview-result.json`, run the command below. It reads the local file and prints the proposed keys for each source. In `metadataPlan`, read `finalClaim` for the PVC and `targetVolume` for the PV. The native copy commands do not perform this Kubernetes review.",
+      "Compare the actual objects privately with an authorized account. The preview lists only keys. It cannot rule out conflicting values on the live PVs. Inventory can show PVC label values. Names and keys can also be sensitive. Keep raw manifests, screenshots, plan files and recovery records private."
+    ],
+    "command": "jq '.claims[] | {namespace, name, metadataPlan}' preview-result.json",
+    "rulesTitle": "Which keys count as application metadata?",
+    "rules": [
+      "Check labels and annotations separately. A label and an annotation can share a key without conflicting. Check the following rules in order. Matching is case-sensitive.",
+      "On both objects, K8ator skips keys that start with `pv.kubernetes.io/`, `volume.kubernetes.io/`, `volume.beta.kubernetes.io/`, `kubectl.kubernetes.io/`, `kubernetes.io/` and `k8s.io/`. Their binding or tool state belongs to the original object. Skip exactly `k8ator.example/reservation-id` and `k8ator.example/group-lock` too. A reservation or lock must not follow the data.",
+      "Storage driver keys. At handoff K8ator checks `spec.csi.driver` on both PVs. CSI means Container Storage Interface. For each known driver, reserve its name followed by `/`. A driver starting with `csi.` also reserves the name without that prefix. For `csi.old.example`, both `csi.old.example/` and `old.example/` are driver prefixes. The same rule applies to the new driver.",
+      "Fallback. Only when no usable driver is known, keys beginning with `csi.` or `provisioner.` count as storage keys. With driver evidence these broad prefixes no longer apply. For example, `csi.other.example/note` transfers if only `csi.old.example` and `csi.new.example` are known. The preview uses the source claim’s driver evidence and the target claim’s driver or the target StorageClass provisioner. Recheck after binding.",
+      "Other keys normally transfer. `app.kubernetes.io/name` and `meta.helm.sh/release-name` are ordinary examples. Classification alone never approves a claim. A `helm.sh/hook` annotation, an import or clone instruction, a custom finalizer or an owner reference can block replacement. Check with the owning controller before going further. Never remove protections to force a move."
+    ],
+    "tables": [
+      {
+        "title": "PVC metadata · rebuilding the original claim",
+        "columns": [
+          "PVC metadata",
+          "What happens",
+          "Why it matters"
+        ],
+        "rows": [
+          [
+            "Source labels and annotations",
+            "Copy eligible key/value pairs to the rebuilt PVC.",
+            "The app gets its original labels and settings on the new claim."
+          ],
+          [
+            "Staging PVC keys",
+            "Do not merge them. A staging-only key or a different staging value does not trigger the PV merge rule.",
+            "The temporary claim is a separate object. Check its eligibility too."
+          ],
+          [
+            "Skipped and driver keys",
+            "Omit these source keys from the rebuild. Kubernetes and the driver can add fresh state.",
+            "Old binding hints or a legacy class annotation could point back to the previous volume."
+          ],
+          [
+            "Name and binding",
+            "Keep the name, namespace, access modes and storage request. Use the target class and PV. Expect a new UID.",
+            "A saved reference to the old UID identifies a different claim. Verify the new binding."
+          ],
+          [
+            "K8ator markers",
+            "K8ator sets run and rebuild markers for this move. Other `k8ator.example/` keys do not all share one rule.",
+            "Recovery uses these markers to identify the claim it created. Do not set or copy them yourself."
+          ]
+        ]
+      },
+      {
+        "title": "PV metadata · merging into the destination volume",
+        "columns": [
+          "PV metadata",
+          "What happens",
+          "Why it matters"
+        ],
+        "rows": [
+          [
+            "Transfer key missing on the destination",
+            "Add the source value.",
+            "The source policy follows the data."
+          ],
+          [
+            "Transfer key with equal values",
+            "Keep the matching value.",
+            "Both PVs already agree."
+          ],
+          [
+            "Transfer key with different values",
+            "Stop with a PV metadata conflict.",
+            "Replacing the value could silently change an application or backup policy."
+          ],
+          [
+            "Destination-only transfer key",
+            "Stop even when the source has no value for that key.",
+            "An extra policy on the destination may change how the app or a controller behaves."
+          ],
+          [
+            "Skipped and driver keys",
+            "Leave the destination’s own values in place. Do not copy the source values or count differences as transfer conflicts.",
+            "The destination keeps its storage identity and controller state. K8ator updates the claim reference separately."
+          ]
+        ]
+      }
+    ],
+    "markersTitle": "How to read K8ator markers",
+    "markers": [
+      "The preview puts two PVC annotations, `k8ator.example/group-cutover-rebuild` and `k8ator.example/handoff-creation-id`, in controls. This display rule is separate from the two exact skipped keys. The group workflow writes its own rebuild and creation identities.",
+      "Under `k8ator.example/`, a group run sets the `group-cutover-run` label and the `group-cutover-rebuild` and `group-cutover` annotations. It can use `binding-pending` temporarily and record `storage-class-conflict` for a legacy class mismatch. The separate block workflow sets `block-cutover-run` and `block-cutover-rebuild` for its run. Treat these fields as recovery state."
+    ],
+    "demoTitle": "Example · moving shop orders",
+    "demo": [
+      "Read these YAML excerpts as examples only. Do not apply them. The source PV uses `csi.old.example` and the destination uses `csi.new.example`. The snippets show selected fields and omit runtime IDs, K8ator markers and any fresh controller entries.",
+      "The temporary PVC never supplies the app settings. The name `orders` stays the same. Its volume changes from `orders-old` to `orders-fast`. On the destination PV, `team` already matches. K8ator adds `tier` and the backup annotation while retaining the new driver’s pool and provisioner."
+    ],
+    "examples": [
+      [
+        "Source PVC before the switch",
+        "kind: PersistentVolumeClaim\nmetadata:\n  namespace: shop\n  name: orders\n  labels:\n    team: shop\n  annotations:\n    example.org/purpose: orders\n    pv.kubernetes.io/bind-completed: \"yes\"\n    old.example/pool: blue\nspec:\n  storageClassName: standard\n  volumeName: orders-old"
+      ],
+      [
+        "Rebuilt PVC after the switch",
+        "kind: PersistentVolumeClaim\nmetadata:\n  namespace: shop\n  name: orders\n  labels:\n    team: shop\n  annotations:\n    example.org/purpose: orders\nspec:\n  storageClassName: fast\n  volumeName: orders-fast"
+      ],
+      [
+        "Source PV before the switch",
+        "kind: PersistentVolume\nmetadata:\n  name: orders-old\n  labels:\n    team: shop\n    tier: gold\n  annotations:\n    example.org/backup: daily\n    old.example/pool: blue"
+      ],
+      [
+        "Destination PV before the merge",
+        "kind: PersistentVolume\nmetadata:\n  name: orders-fast\n  labels:\n    team: shop\n  annotations:\n    new.example/pool: green\n    pv.kubernetes.io/provisioned-by: csi.new.example"
+      ],
+      [
+        "Destination PV after the merge",
+        "kind: PersistentVolume\nmetadata:\n  name: orders-fast\n  labels:\n    team: shop\n    tier: gold\n  annotations:\n    new.example/pool: green\n    pv.kubernetes.io/provisioned-by: csi.new.example\n    example.org/backup: daily"
+      ],
+      [
+        "Conflict · alternate destination PV before the merge",
+        "kind: PersistentVolume\nmetadata:\n  name: orders-fast\n  labels:\n    team: sales\n    region: east"
+      ]
+    ],
+    "stopTitle": "When to stop and review again",
+    "stop": [
+      "In the last example, `team` differs and `region` exists only on the destination. Either one blocks the merge. Do not assume the source wins. Check which system owns each key and why. Confirm the intended policy with the app and storage owners.",
+      "Before a run, correct a genuine mistake in the owning configuration with approval, or choose a compatible unused destination. Never delete keys blindly. Refresh inventory, check the claim and PV UIDs again and repeat Review or the terminal preview. Compare values privately and resolve blockers before approval.",
+      "After capture, a change to transferable source PVC labels or annotations, claim ownership or transferable source PV metadata checked against its saved fingerprint can stop the switch. K8ator checks the live PV merge again. A previous preview cannot override those checks.",
+      "If a run has started, keep the app stopped during a failed switch. Preserve both volumes and the run record. Check which names and UIDs are bound and use the existing run’s recovery procedure. Do not start a second migration, clear a lock or recreate a missing claim by hand. Verify the new binding, required metadata and data before restarting."
+    ]
+  };
   const workloadColumns = ["Workload / controller", "Stop or pause", "Restart or resume", "Default Quickstart", "Required Helm settings", "What was tested"];
   const workloadRows = [
     ["Deployment", "Select the Deployment to scale it to zero. Check for another manager first.", "Choose restart to restore the saved replica count. Check the new Pods.", "Yes, for an eligible Deployment.", "None extra for scaling alone.", "0.2.0 live, scoped NFS. Selected stop and separate restart of two replicas."],
@@ -1375,7 +1518,9 @@
   const index = Object.entries(topics).map(([id, parts]) => {
     const copy = id==='workloadMatrix'
       ? [...parts,...workloadColumns,...workloadGuide,...workloadRows.flat(),...workloadNotes,'argocd autoscaling']
-      : parts;
+      : id==='metadataPreservation'
+        ? [...parts, JSON.stringify(metadataGuide), 'driver alias conflict pvc pv metadata claim volume cli dashboard']
+        : parts;
     return {id, name:parts[0], text:copy.join(' ').toLowerCase()};
   });
   // Build this index once. Contextual links and searches use the same data.
@@ -1397,7 +1542,7 @@
   function showPage(name, page) {
     title.textContent = name;
     find('section').hidden = page!=='topic';
-    reference.hidden = page!=='parameters' && page!=='matrix';
+    reference.hidden = !['parameters','matrix','metadata'].includes(page);
     reference.replaceChildren();
     matches.replaceChildren();
     dialog.scrollTop = body.scrollTop = 0;
@@ -1472,6 +1617,82 @@
       });
     }
     return table;
+  }
+  function showMetadata(name) {
+    showPage(name,'metadata');
+    input.value = '';
+    const guide = metadataGuide;
+    const nav = document.createElement('div');
+    nav.className = 'helpRelated';
+    nav.append(topicButton(original,'← Back to '+topics[original][0]));
+    for (const id of ['review','verify','recovery']) {
+      if (id!==original) nav.append(topicButton(id));
+    }
+    reference.append(nav);
+    const jumps = document.createElement('div');
+    jumps.className = 'helpRelated';
+    reference.append(jumps);
+    function jumpTo(target,label) {
+      const jump = document.createElement('button');
+      jump.type = 'button';
+      jump.textContent = label;
+      jump.addEventListener('click', event => {
+        event.stopPropagation();
+        target.tabIndex = -1;
+        target.focus({preventScroll:true});
+        target.scrollIntoView({block:'start'});
+      });
+      jumps.append(jump);
+    }
+    function heading(text) {
+      const h = document.createElement('h3');
+      h.textContent = text;
+      reference.append(h);
+      return h;
+    }
+    function paragraph(text) {
+      const p = document.createElement('p');
+      addCellText(p,text);
+      reference.append(p);
+    }
+    // Show only static example data, never a live manifest or a search term.
+    function sample(text,language) {
+      const pre = document.createElement('pre');
+      const code = document.createElement('code');
+      code.className = 'language-'+language;
+      code.textContent = text;
+      pre.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere;background:var(--ice);padding:12px;border-radius:8px';
+      pre.append(code);
+      reference.append(pre);
+    }
+    guide.intro.forEach(paragraph);
+    heading(guide.reviewTitle);
+    paragraph(guide.review[0]);
+    paragraph(guide.review[1]);
+    sample(guide.command,'bash');
+    paragraph(guide.review[2]);
+    jumpTo(heading(guide.rulesTitle),'Key rules');
+    guide.rules.forEach(paragraph);
+    guide.tables.forEach(({title,columns,rows},i) => {
+      const table = helpTable(columns,rows);
+      const caption = table.createCaption();
+      caption.id = i===0 ? 'helpPvcMetadata' : 'helpPvMetadata';
+      caption.textContent = title;
+      caption.style.cssText = 'text-align:left;font-weight:700;padding:10px 0;color:var(--blue-dark)';
+      table.setAttribute('aria-labelledby',caption.id);
+      reference.append(table);
+      jumpTo(table,i===0 ? 'PVC metadata' : 'PV metadata');
+    });
+    heading(guide.markersTitle);
+    guide.markers.forEach(paragraph);
+    jumpTo(heading(guide.demoTitle),'YAML examples');
+    guide.demo.forEach(paragraph);
+    for (const [label,yaml] of guide.examples) {
+      heading(label);
+      sample(yaml,'yaml');
+    }
+    jumpTo(heading(guide.stopTitle),'Resolve a conflict');
+    guide.stop.forEach(paragraph);
   }
   function showWorkloads(name) {
     showPage(name,'matrix');
@@ -1565,6 +1786,7 @@
     const [name, intro, how, limit] = topics[key];
     current = key;
     if (key==='workloadMatrix') return showWorkloads(name);
+    if (key==='metadataPreservation') return showMetadata(name);
     showPage(name,'topic');
     const quick = references.flatMap(({group, name, topics}, id) =>
       topics.includes(key) ? [navButton('reference',id,group==='CLI'?'CLI · '+name:name)] : []);
@@ -1577,6 +1799,9 @@
     if (['start','support','discovery','helm','apps','scale','scaleName','owners','gitops',
          'switch','verify','restart','evictions','offline','online'].includes(key))
       quick.unshift(topicButton('workloadMatrix'));
+    if (['metadata','review','inspection','approve','plan','source','binding','switch',
+         'verify','identity','recovery','mapping'].includes(key))
+      quick.unshift(topicButton('metadataPreservation'));
     find('.helpQuick').replaceChildren(...quick);
     find('section h3').textContent = key==='terms' ? 'Common terms' :
       key==='support' ? 'Which procedure to use' : 'What to do';
