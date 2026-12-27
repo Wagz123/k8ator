@@ -321,11 +321,14 @@ def reconcile(allocator, namespaces, pool, config, read, patch, now, queue=None)
                                  "annotations": changes}})
 
 
-def run(namespaces, read, patch, pool, config, queue=None):
+def run(namespaces, read, patch, pool, config, queue=None, *, discover=None):
     allocator = Allocator()
     while True:
         try:
-            reconcile(allocator, namespaces, pool, config, read, patch, time.time(), queue)
+            # Keep one allocator across namespace additions. Bind writes to the
+            # identities observed at the start of this complete allocation pass.
+            watched, publish = discover() if discover else (namespaces, patch)
+            reconcile(allocator, watched, pool, config, read, publish, time.time(), queue)
         except Exception as exc:
             print("Shared admission deferred:", type(exc).__name__, flush=True)
         time.sleep(2)

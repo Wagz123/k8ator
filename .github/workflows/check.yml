@@ -25,4 +25,6 @@ jobs:
       - name: Check the scanner
         run: go test cmd/k8ator-scan/main.go cmd/k8ator-scan/main_test.go
       - name: Validate the chart
-        run: helm lint --strict deploy/helm/k8ator --set 'watchNamespaces[0]=ledger'
+        run: |
+          set -euo pipefail
+          deploy/build/chart.sh "$RUNNER_TEMP/candidate-chart"

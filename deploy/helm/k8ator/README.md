@@ -1,151 +1,55 @@
 # K8ator Helm chart
 
-**K8ator 0.2.0 Beta 1 is still in testing.** Use disposable data in an isolated cluster. Install K8ator for a migration project and [remove it safely](#safe-removal) after verification and recovery decisions. Keep the chart and settings for the entire project.
+**K8ator 0.2.1-beta.1 is still in testing.** Use disposable data in an isolated cluster. Use the [matching release](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.1). Install K8ator for a migration project and [remove it safely](#safe-removal) after verification and recovery decisions. Keep the chart and settings for the entire project.
 
 A claim (PVC) is the named request for storage an app uses. Kubernetes connects it to a volume (PV) backed by a disk or shared folder. A StorageClass tells Kubernetes how to request new storage. A namespace groups Kubernetes objects such as the app and its claims.
 
-[Quickstart](#quickstart-for-an-administrator) · [Install](#install) · [Images](#images) · [Helm values reference](#helm-values-reference) · [Safe removal](#safe-removal) · [Operator guide](https://k8ator.deduplicated.space/)
-
-## Quickstart for an administrator
-
-Try a read-only plan preview with K8ator 0.2.0 Beta 1. Use disposable data, a trusted workstation, Helm with OCI support and `kubectl`. Run `kubectl config current-context` and confirm the intended test cluster first. You need permission to install the chart and forward the controller port.
-
-**Find your app's namespace.** Run `kubectl get pvc -A`. Find a storage claim (PVC) your app uses with status `Bound`. Read the **NAMESPACE** column on that row. Stop if you cannot identify it.
-
-**The names `ledger` and `invoices` are made-up examples of application namespaces.** Neither is a K8ator component or a custom resource definition (CRD). Do not create them for this guide. Replace every `ledger` in commands and YAML with your actual namespace. If you add a second namespace, replace `invoices` with its real name too. Keep `k8ator-system` separate for the controller.
-
-**Install once.** Already have K8ator? Skip the install command and [add namespaces to the same release](https://k8ator.deduplicated.space/docs/helm/#8-change-values-or-upgrade) with an upgrade that keeps the full list and other settings. One controller can watch many trusted app namespaces. Each plan uses one.
-
-The preview does not move data. Installing the controller grants it permission to change storage and workloads. Use only a trusted application namespace and review the permissions below before installing.
-
-```bash
-helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.0 --namespace k8ator-system --create-namespace --set 'watchNamespaces[0]=ledger' --wait
-```
-
-This installs the temporary controller in `k8ator-system`. Your app stays in its own existing namespace. Your administrator access is enough. No values file, extra login or `operators` entry is needed.
-
-Once Helm reports success, keep this second command running on your workstation.
-
-```bash
-kubectl -n k8ator-system port-forward --address 127.0.0.1 deployment/k8ator-controller 18082:8080
-```
-
-Open <http://127.0.0.1:18082/> on the same machine. Keep this private. Anyone who can reach this connection can operate the controller.
-
-In **Inventory**, select one known source PVC and choose **Plan migration (1)**. Set **Destination type** to **StorageClass**, choose an approved **Target StorageClass** and enter an unused staging name. Choose **Review 1 PVC**. **Stop at review.** Check the source, destination and app. Do not approve, provision, schedule or start anything in this exercise. Press Ctrl+C to close the connection. The installation stays in the cluster.
-
-[Illustrated Quickstart](https://k8ator.deduplicated.space/docs/quickstart/) · [Restricted operator access](https://k8ator.deduplicated.space/docs/helm/) · [Safe removal](https://k8ator.deduplicated.space/docs/retirement/)
+[Install](#install) · [Images](#images) · [Helm values reference](#helm-values-reference) · [Safe removal](#safe-removal) · [Operator guide](https://k8ator.deduplicated.space/)
 
 ## Install
 
-**Alternative first install with a values file.** Use this path if you want to review a local package or name a dashboard operator. If you used the Quickstart, skip this installation. To change an existing release, use the [upgrade guide](https://k8ator.deduplicated.space/docs/helm/#8-change-values-or-upgrade).
+**Install once for the cluster.** A cluster administrator can use one Helm command. With the defaults, K8ator discovers current and future application namespaces automatically. Each migration plan stays in one namespace. When an app adds a claim, refresh **Inventory** to see it. New namespaces need no Helm upgrade, permissions change or separate K8ator installation.
 
-### 1. Check the cluster and the people who need access
+> **Check who you trust first.** The default gives the controller broad Kubernetes permissions across the cluster. It can change workloads, create and delete Pods and claims, update volumes and grant access for a run. K8ator treats protected namespaces as read-only in the application. Kubernetes role-based access control (RBAC) does **not** enforce those exclusions. Anyone who can operate the console shares the controller’s authority. Restrict access to the controller namespace and the port forward. For a shared cluster or limited access, [choose a narrower mode](#choose-access-before-installing) before installing.
 
-Use a trusted workstation with Bash, Helm 3 with OCI registry support or Helm 4, a compatible `kubectl` and GNU `sha256sum`. Use a new private working directory. Keep the same directory throughout. You need access to GitHub Container Registry (GHCR) to download the chart, and the cluster needs to pull the images. For an isolated network, see [offline installation](https://k8ator.deduplicated.space/docs/disconnected/).
-
-A Helm **chart** is the installation package. A **release** is one installation of it. Run `kubectl get pvc -A`. Find your app’s Bound claim and read its **NAMESPACE** column. The sample names `ledger` and `invoices` stand for existing app namespaces. Replace them throughout the examples.
-
-This example installs one release named `k8ator` in a dedicated namespace called `k8ator-system`. Its controller coordinates migrations in `ledger`, an **existing** namespace containing a disposable app and its storage. Your app stays there. Replace `ledger` throughout with your test namespace. Check with the cluster owner that no other controller manages it.
-
-As the installer, check where commands will run. Stop if the context points at the wrong cluster or if you cannot confirm the namespace and storage.
+Use an isolated test cluster, a trusted workstation, Helm with OCI support and `kubectl`. Check `kubectl config current-context` and `helm list -A` before proceeding. Stop if the cluster is wrong, an installation already manages these apps or the permissions are unsuitable. For a **fresh installation** with the defaults, run once.
 
 ```bash
-kubectl config current-context
-kubectl auth whoami
-helm version --short
-kubectl get namespace ledger
-kubectl -n ledger get pvc
-kubectl get storageclass
-kubectl get nodes -L kubernetes.io/os,kubernetes.io/arch
-helm list -A --all --filter '^k8ator$'
+helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.1 -n k8ator-system --create-namespace
 ```
 
-Look for an Active namespace, a familiar Bound claim and a Ready Linux node (AMD64 or ARM64 for the core image). Identify a compatible destination class or arrange dedicated manual storage. If a release already exists, check its configuration with its owner before continuing.
-
-### 2. Choose the dashboard operator
-
-The installer needs permission to create the release and grant its roles. The **operator** is the person opening the dashboard. For a first test, one trusted administrator can do both jobs with the same login. If you split the roles, the installer runs steps 3 and 4 and the operator runs step 5. Have the operator run these commands with their own Kubernetes login on the same cluster.
+Helm installs the temporary controller in `k8ator-system` and starts the Deployment. Wait for the controller Pod to become Ready. Check with `kubectl -n k8ator-system get pods`. If installation fails, inspect `helm status k8ator -n k8ator-system` and the controller Pod events. Do not reinstall over a failure. With permission to forward the port, use your existing administrator login. No values file or new operator account is required.
 
 ```bash
-kubectl config current-context
-kubectl auth whoami
+kubectl -n k8ator-system port-forward --address 127.0.0.1 deploy/k8ator-controller 18082:8080
 ```
 
-Copy the exact **Username** from the output. If the command is unavailable, ask the cluster administrator for the authenticated username. A local context nickname can be different. Never copy a password, token or kubeconfig into the file.
+Leave the terminal open. When it prints `Forwarding from 127.0.0.1:18082`, open <http://127.0.0.1:18082/> on this computer. Keep this connection private. The default console has no separate login prompt.
 
-As the installer, save this as `base.yaml`. Replace `storage-admin` with that username, keeping the quotes. Use spaces for indentation. Each dash starts a list entry.
+1. Run `kubectl get pvc -A` in another terminal. Find your app’s storage claim (PVC) and read **NAMESPACE** and **NAME** on the same row. Use your actual names. Stop if the claim is unfamiliar or its status is not `Bound`.
+2. In **Inventory**, find that namespace and claim. Open the claim to check the volume and access. Read-only claims omit workload details even when an app uses them. Stop on **Read-only**, **Need review**, unexpected permissions or a changed identity. New eligible app namespaces appear on refresh.
+3. Select that one claim and choose **Plan migration (1)**. Set **Destination type** to **StorageClass**. Choose an approved **Target StorageClass** and an unused **Staging PVC** name. Stop if you cannot confirm the destination.
+4. Choose **Review 1 PVC**. Check the app, source and destination. **Stop at review.** This preview leaves the data in place. Do not approve, provision, schedule or start a move during this exercise. Press Ctrl+C in the forwarding terminal to disconnect. The installation remains in the cluster.
+
+[Illustrated Quickstart](https://k8ator.deduplicated.space/docs/quickstart/) · [Check your storage](https://k8ator.deduplicated.space/docs/requirements/) · [Safe removal](https://k8ator.deduplicated.space/docs/retirement/)
+
+### Choose access before installing
+
+Choose **one** of these modes. For an alternative to the default, append the indicated setting to the same install command before running it.
+
+| Intended access | Helm setting for a new installation | What the controller can do |
+| --- | --- | --- |
+| Quickstart for trusted administrators | No extra setting | Discover current and future namespaces and manage eligible apps across the cluster. |
+| Inventory only | `--set quickstart=false` with an empty watch list | List namespaces, PVCs and StorageClasses. No migrations or background processing of runs. |
+| Specific app namespaces | `--set 'watchNamespaces[0]=YOUR_NAMESPACE'` | Limit workload access to the listed apps’ namespaces. A nonempty list takes precedence over `quickstart`. There is no automatic discovery outside it. |
+
+For explicit scope, substitute the **NAMESPACE** value from `kubectl get pvc -A` for `YOUR_NAMESPACE`. To restrict a single release to several namespaces, use the full list. The following **invented examples** `ledger` and `invoices` stand for two existing app namespaces. Replace both with approved names. There is no K8ator component, namespace or custom resource definition (CRD) you need to create for either name.
 
 ```yaml
-watchNamespaces:
-  - ledger
-operators:
-  - kind: User
-    name: "storage-admin"
+watchNamespaces: [ledger, invoices]
 ```
 
-To include another existing namespace such as `invoices`, add `- invoices` on the next line with the same indentation as `- ledger`. Use one controller for both only if the same operators may manage both. Keep system namespaces and `k8ator-system` off the list. Never let two controllers manage the same namespace.
-
-For optional overrides, save a separate `site.yaml` and use `-f base.yaml -f site.yaml` in that order for every lint, template, install and upgrade. Later lists replace earlier lists, so repeat the complete list if you change it. The first installation below needs only `base.yaml`.
-
-### 3. Check the package and permissions
-
-Download the exact Beta 1 chart. Compare the archive to the [signed release checksums](https://github.com/Wagz123/k8ator/releases/tag/v0.2.0). Stop unless the checksum command prints `k8ator-0.2.0.tgz: OK`.
-
-```bash
-umask 077
-helm pull oci://ghcr.io/wagz123/charts/k8ator --version 0.2.0
-echo '109974958d1cf577b25a906a660a2cb71961cf547d3677e9ffb36481e177c04c  k8ator-0.2.0.tgz' | sha256sum -c -
-```
-
-Check the settings and preview the Kubernetes objects without installing them. Stop on any lint or render error.
-
-```bash
-helm lint ./k8ator-0.2.0.tgz --strict -n k8ator-system -f base.yaml
-helm template k8ator ./k8ator-0.2.0.tgz -n k8ator-system -f base.yaml > review.yaml
-```
-
-Open `review.yaml` privately. Check each namespace, image and permission. Kubernetes uses role-based access control (RBAC). A Role lists allowed actions in a namespace. A binding assigns those actions to an identity. The chart creates the following grants.
-
-- The controller runs as the `k8ator-controller` ServiceAccount. In each watched namespace it can create Pods and Jobs, change claims and scale applications.
-- A ClusterRole grants access beyond those namespaces, including permission to update persistent volumes and create roles and bindings for individual runs.
-- The `k8ator-console` Role lets the named operator find the controller and open a connection. Through the dashboard the operator can use the controller’s power across **all** watched namespaces.
-
-Have an authorized administrator review these grants. Keep the normal chart permissions. Do not grant cluster-admin to solve an access error. A successful preview cannot prove that the cluster will admit the Pods or mount the storage.
-
-### 4. Install and check the result
-
-Once approved, use the same file and archive. `--create-namespace` creates the controller namespace if needed. It does not create the watched namespaces. Installing the controller does not start a migration.
-
-```bash
-helm install k8ator ./k8ator-0.2.0.tgz -n k8ator-system \
-  --create-namespace -f base.yaml --wait --timeout 5m
-helm status k8ator -n k8ator-system
-kubectl -n k8ator-system rollout status deployment/k8ator-controller --timeout=2m
-kubectl -n k8ator-system get pods
-```
-
-Look for `deployed`, a successful rollout and a Running controller Pod with all containers ready. If a command fails, check the release before retrying. A timeout can leave resources installed.
-
-### 5. Open the dashboard and inspect one claim
-
-As the **operator**, confirm the cluster and identity again. Each permission check should return `yes`.
-
-```bash
-kubectl config current-context
-kubectl auth whoami
-kubectl -n k8ator-system auth can-i get deployment/k8ator-controller
-kubectl -n k8ator-system auth can-i list pods
-kubectl -n k8ator-system auth can-i create pods --subresource=portforward
-```
-
-Open a temporary connection from your workstation to the controller. Leave the terminal open.
-
-```bash
-kubectl -n k8ator-system port-forward --address 127.0.0.1 deployment/k8ator-controller 18082:8080
-```
-
-Open [http://127.0.0.1:18082/](http://127.0.0.1:18082/) on the same machine. By default anyone who can reach this connection can operate the dashboard. Never expose it to the network. In **Inventory**, find the expected namespace and compare a claim name and volume with the installer’s `kubectl get pvc` output. Stop here for an installation check. Press **Ctrl+C** to close the connection. Closing it does not cancel a running migration.
+Save the adjusted list in `base.yaml` and use `-f base.yaml` instead of the single-namespace setting. Keep the controller namespace separate. Adding an app namespace to an explicit list requires a reviewed upgrade of the same release. Keep all existing names and other required settings. Avoid overlapping controllers.
 
 ### Troubleshoot the first installation
 
@@ -154,7 +58,7 @@ Open [http://127.0.0.1:18082/](http://127.0.0.1:18082/) on the same machine. By 
 | Chart pull fails or checksum differs | Confirm GHCR connectivity, the exact version and the download directory. Stop on a mismatch. |
 | Helm reports Forbidden or a name already in use | Confirm installer permissions and run `helm status k8ator -n k8ator-system`. Ask the release owner before changing anything. |
 | Controller stays Pending or shows ImagePullBackOff | Run `kubectl -n k8ator-system describe pods`. Read Events for scheduling, policy or image download errors. Check node architecture and registry access. |
-| Permission check says no | Compare the operator’s exact username and cluster with the reviewed binding. Ask the installer to correct the values. |
+| Permission check says no | Check your Kubernetes identity and permission to forward ports in the controller namespace. Review optional operator grants only for trusted people. |
 | Local port is busy | Change only the local number to `18083:8080` and browse to port 18083. Keep the address on loopback. |
 | Inventory looks wrong | Clear filters and check the cluster, watched namespaces and controller permissions. Do not start a copy until the expected claim and volume match. |
 
@@ -164,11 +68,11 @@ Keep logs, identities and rendered files private. For your first disposable exer
 
 Identify all **apps or Pods that can change data on the volume**. These are called **writers**. A Pod runs one or more containers. Check background jobs, scheduled tasks and clients outside Kubernetes that use the same storage. A controller can start a replacement Pod after you stop one. Arrange with each owner to prevent restarts and new jobs during the final copy and checks. K8ator cannot block outside clients. A late change on the old volume can be missing from the new one.
 
-Test a backup and agree on a recovery plan before moving data. Stop all writers before a one-pass copy. For an eligible two-stage copy the app can continue using the source during the first pass. Stop writers before the final synchronization and keep them stopped through verification. Confirm the new binding and data before restarting. The replacement claim keeps the name but gets a new unique identifier (UID).
+Test a backup and agree on a recovery plan before moving data. Stop every app and client that can write before a one-pass copy. For an eligible two-stage copy the app can continue using the source during the first pass. Stop those apps and clients before the final synchronization and keep them stopped through verification. Confirm the new binding and data before restarting. The replacement claim keeps the name but gets a new unique identifier (UID).
 
 ## Images
 
-The controller and core workers use `ghcr.io/wagz123/k8ator:0.2.0`. SMB workers use `ghcr.io/wagz123/k8ator-smb:0.2.0`. Both support Linux AMD64 and ARM64. The default pull policy is `IfNotPresent`.
+The controller and core workers use `ghcr.io/wagz123/k8ator:0.2.1-beta.1`. SMB workers use `ghcr.io/wagz123/k8ator-smb:0.2.1-beta.1`. Both support Linux AMD64 and ARM64. The default pull policy is `IfNotPresent`.
 
 - For a registry mirror, set `image.repository` and `image.smbRepository` without tags. Both use `image.tag`, which defaults to the chart app version.
 - To pin by digest, use `image.digest` and `image.smbDigest` with the corresponding manifest digests, each starting with `sha256:`. Use multi-platform index digests for mixed architectures. Each digest takes precedence over the shared tag.
@@ -176,29 +80,30 @@ The controller and core workers use `ghcr.io/wagz123/k8ator:0.2.0`. SMB workers 
 - For offline use, import matching images into the Kubernetes runtime on every eligible node. Preserve the complete references or override them to match local names. Confirm that a test Pod using each exact reference starts on each intended node with pulling disabled. Transfer a verified chart archive and install from the local file.
 
 ```bash
-helm install k8ator ./k8ator-0.2.0.tgz -n k8ator-system \
+helm install k8ator ./k8ator-0.2.1-beta.1.tgz -n k8ator-system \
   --create-namespace -f base.yaml --set image.pullPolicy=Never --wait
 ```
 
-Use the same pull policy for lint and template when previewing this offline installation.
+This offline example uses the explicit list in your reviewed base.yaml. Omit the file only for the broad Quickstart default after reviewing the risks. Use the same pull policy for lint and template.
 
 ## Optional settings
 
-The SMB coordinator is disabled by default. It needs an eligible Linux AMD64 node. Its full image reference is `smbCoordinator.image`, defaulting to `ghcr.io/wagz123/k8ator-coordinator:0.2.0`. Override it separately for a mirror or digest. Before enabling both `privateHandoffs` and `smbCoordinator.enabled`, provision a dedicated authorized ServiceAccount, an immutable Secret containing `site.json`, and an exclusive writable PVC in the release namespace. Set their names in `smbCoordinator.serviceAccount`, `smbCoordinator.siteSecret`, and `smbCoordinator.stateClaim`. Match the worker image references inside the site policy to the reviewed install. The chart does not create these external resources.
+Use explicit namespace scope for SMB. The SMB coordinator is disabled by default. It needs an eligible Linux AMD64 node. Its full image reference is `smbCoordinator.image`, defaulting to `ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1`. Override it separately for a mirror or digest. Before enabling both `privateHandoffs` and `smbCoordinator.enabled`, provision a dedicated authorized ServiceAccount, an immutable Secret containing `site.json`, and an exclusive writable PVC in the release namespace. Set their names in `smbCoordinator.serviceAccount`, `smbCoordinator.siteSecret`, and `smbCoordinator.stateClaim`. Match the worker image references inside the site policy to the reviewed install. The chart does not create these external resources.
 
 Leave `workloadPolicies` empty unless a named Deployment or StatefulSet needs explicit management. Review any manager configuration and reconcile Git-backed desired state independently. The chart refuses automatic Git updates. See [all defaults](values.yaml) for copy budgets, approved storage drivers and additional worker permissions.
 
 ## Helm values reference
 
-This reference covers the public K8ator 0.2.0 chart. Start with the [installation guide](https://k8ator.deduplicated.space/docs/helm/) or jump to [configuration recipes](https://k8ator.deduplicated.space/docs/helm-profiles/). Empty lists grant no extra permissions through that option. An empty string defers a choice or leaves a feature unconfigured as described below. Dotted names represent nested YAML keys.
+This reference covers the public K8ator 0.2.1-beta.1 chart. Start with the [installation guide](https://k8ator.deduplicated.space/docs/helm/) or jump to [configuration recipes](https://k8ator.deduplicated.space/docs/helm-profiles/). An empty watch list enables cluster discovery. Review quickstart before installing. An empty string defers a choice or leaves a feature unconfigured as described below. Dotted names represent nested YAML keys.
 
-Inspect the exact chart you are about to use. These examples use the local archive and `base.yaml` from the installation steps above. A successful render verifies only part of the contract. Kubernetes admission, storage topology, service account access and actual worker mounts still need checking.
+Inspect the exact chart you are about to use. Verify the downloaded archive against the [release checksums](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.1) before proceeding. The examples use the scoped `base.yaml` above. Omit both `-f base.yaml` options to review Quickstart instead. A successful render verifies only part of the contract. Kubernetes admission, storage topology, service account access and actual worker mounts still need checking.
 
 ```bash
-helm show values ./k8ator-0.2.0.tgz
-helm template k8ator ./k8ator-0.2.0.tgz -n k8ator-system \
+helm pull oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.1
+helm show values ./k8ator-0.2.1-beta.1.tgz
+helm template k8ator ./k8ator-0.2.1-beta.1.tgz -n k8ator-system \
   -f base.yaml --show-only templates/controller.yaml
-helm template k8ator ./k8ator-0.2.0.tgz -n k8ator-system \
+helm template k8ator ./k8ator-0.2.1-beta.1.tgz -n k8ator-system \
   -f base.yaml --show-only templates/rbac.yaml
 ```
 
@@ -206,11 +111,17 @@ helm template k8ator ./k8ator-0.2.0.tgz -n k8ator-system \
 
 | Parameter | Input format and possible inputs | Description | Default if omitted |
 | --- | --- | --- | --- |
-| `watchNamespaces` | List of unique DNS labels, 1–63 characters each. Use existing trusted workload namespaces. | Selects where the controller may work. Excludes the release namespace, `default`, `kube-system`, `kube-node-lease` and `kube-public`. | **Required.** The packaged `[]` fails rendering. |
+| `watchNamespaces` | List of distinct existing trusted app namespace names. | A nonempty list restricts the controller to the listed namespaces and overrides Quickstart. Use explicit scope for optional elevated worker policies, extra driver approvals, private handoffs, SMB coordination and bulk volume inventory. | `[]` uses `quickstart` to choose the discovery mode. |
+| `quickstart` | Boolean `true` or `false`. | With an empty namespace list, true enables migration for eligible apps in current and future namespaces. False gives read-only cluster inventory. | `true` |
+| `confirmScopeChangeForRevision` | Integer matching the intended Helm revision when a live upgrade requires confirmation. | Confirm an intentional change into a different discovery mode after reviewing permissions and resolving active work. Keep it out of saved values. | Absent. A guarded mode change stops for review. |
 | `operators` | List of objects with `kind` and `name`. | Grants console discovery and port forwarding in the release namespace. | `[]`. Supply access separately. |
 | `operators[].kind` | Case-sensitive `User` or `Group`. | Selects the Kubernetes RBAC subject type. | Required per entry. |
 | `operators[].name` | Nonempty Kubernetes principal string. Excludes `system:anonymous`, `system:authenticated`, `system:unauthenticated` and `system:serviceaccounts`. | Names the exact user or group. Avoid broad groups. | Required per entry. |
 | `consoleUsers` | Unique lowercase DNS labels, 1–49 characters each, in a list. Each must match a direct `User` in `operators`. | Enables named console sign-in. Group membership alone cannot authorize a login. | `[]`. No in-browser login prompt. |
+
+For an explicit list, use distinct DNS labels of 1–63 characters. Exclude the controller namespace, `default`, `kube-system`, `kube-node-lease` and `kube-public`. Use a dedicated namespace for the controller. Quickstart’s protected namespaces are a separate application policy.
+
+Use a nonempty `watchNamespaces` list before enabling or populating any of these settings, including `privateHandoffs`, `smbCoordinator.enabled`, `workloadPolicies`, `fileOwnerNamespaces`, `rawDeviceOwnerNamespaces`, `fileWorkerServiceAccount`, `probeWorkerServiceAccount`, `verifySELinuxLabels`, `bulkVolumeInventory`, `cloneDrivers`, `parallelDrivers` and `sharedFilesystems`.
 
 The console Role allows reading the controller Deployment, reading and watching Pods and opening Pod port forwards in the release namespace. Keep that namespace dedicated. With `consoleUsers` empty, anyone who can reach the open forward can use the dashboard. With named logins, each approved user can request a token for their own `k8ator-login-<name>` account. The controller needs permission to create TokenReviews. Named logins identify submissions but share one controller's operational scope.
 
@@ -221,7 +132,7 @@ The console Role allows reading the controller Deployment, reading and watching 
 | `image` | Mapping of repository, version and pull settings below. | Configures the core and SMB worker images. Each nested override changes only that setting. | Packaged settings below. |
 | `image.repository` | Image repository string without tag or digest. | Selects the controller and general workers. | `ghcr.io/wagz123/k8ator` |
 | `image.smbRepository` | Image repository string without tag or digest. | Selects the SMB worker image separately. | `ghcr.io/wagz123/k8ator-smb` |
-| `image.tag` | Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens. | Selects the tag for both repositories unless that image has a digest. | `""` resolves to chart appVersion `0.2.0`. |
+| `image.tag` | Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens. | Selects the tag for both repositories unless that image has a digest. | `""` resolves to chart appVersion `0.2.1-beta.1`. |
 | `image.digest` | Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits. | Pins the core image and overrides its tag. | `""`. Use the effective tag. |
 | `image.smbDigest` | Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits. | Pins the SMB worker independently. Use its own digest. | `""`. Use the effective tag. |
 | `image.pullPolicy` | `Always`, `IfNotPresent` or `Never`. | Controls registry lookup and cache use for the controller, coordinator and workers. With `Never`, preload each image on every eligible node. | `IfNotPresent` |
@@ -310,7 +221,7 @@ For HelmRelease, K8ator uses `helm.toolkit.fluxcd.io/v2` and the `helmreleases` 
 | `privateHandoffs` | Boolean `true` or `false`. | Creates the handoff queue ConfigMap and scoped Role and RoleBinding. A queue alone cannot move a share. | `false` |
 | `smbCoordinator` | Mapping of the fields below. | Configures the optional coordinator, separate from the SMB worker. | Packaged settings below, disabled. |
 | `smbCoordinator.enabled` | Boolean `true` or `false`. Requires `privateHandoffs: true` when enabled. | Deploys one Linux AMD64 coordinator replica. | `false` |
-| `smbCoordinator.image` | Nonempty image reference string with approved tag or digest. | Chooses the coordinator independently of `image.tag` and worker digests. | `ghcr.io/wagz123/k8ator-coordinator:0.2.0` |
+| `smbCoordinator.image` | Nonempty image reference string with approved tag or digest. | Chooses the coordinator independently of `image.tag` and worker digests. | `ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1` |
 | `smbCoordinator.serviceAccount` | Existing dedicated ServiceAccount name in the release namespace. Exclude `default` and `k8ator-controller`. | Supplies the separately authorized coordinator identity. | `""`. Required when enabled. |
 | `smbCoordinator.siteSecret` | Name of an existing immutable Secret in the release namespace. | Supplies the `site.json` policy. Enter only the resource name. | `""`. Required when enabled. |
 | `smbCoordinator.stateClaim` | Name of an existing dedicated writable PVC in the release namespace. | Persists private state. The non-root coordinator must create and reopen a mode `0700` directory. | `""`. Required when enabled. |
@@ -325,14 +236,14 @@ The chart's JSON schema validates the budget structure. Templates check addition
 
 ## Upgrades and removal
 
-Finish or recover all active runs before upgrading or uninstalling. Save the original worker image references and retain the images for recovery. Review the full values and permissions with the release owner. Repeat the preview with the intended archive and all values files. For an existing release, use [the upgrade steps](https://k8ator.deduplicated.space/docs/helm/) instead of running the first install again. Helm rollback does not reverse a storage migration.
+Finish or recover all active runs before upgrading or uninstalling. Save the original worker image references and retain the images for recovery. Review the full values and permissions with the release owner. Repeat the preview with the intended archive and all values files. For an existing release, use [the upgrade steps](https://k8ator.deduplicated.space/docs/helm/) instead of running the first install again. Preserve the full watch list when upgrading an existing scoped installation. Dropping it can expand access across the cluster. A live upgrade into a different discovery mode can require `confirmScopeChangeForRevision`. Review the requested revision and permissions before supplying that value for one upgrade only. Offline rendering cannot inspect the previous live Deployment. Helm rollback does not reverse a storage migration.
 
 ## Safe removal
 
-1. Cancel future schedules and check every watched namespace. Finish or recover active runs, including SMB handoffs and verification. Do not uninstall during a paused transfer or leave a stopped application waiting for a cutover.
+1. Cancel future schedules and check all namespaces with migrations or scheduled work, including newly discovered ones. Finish or recover active runs, including SMB handoffs and verification. Do not uninstall during a paused transfer or leave a stopped application waiting for a cutover.
 2. Confirm that application Pods are healthy, the expected claims are bound, and application reads and writes work. Resume any paused reconciliation and verify that the desired state matches the new storage. Decide whether to accept or roll back each move before removing recovery tools.
 3. Save the release manifest securely for comparison. Retain the original image references, journals, backups, retained volumes and access required by your recovery plan. Stop the port forward. If GitOps manages this release, change its desired state to avoid reinstalling it.
-4. Confirm the context, then remove only the Helm release. Use the actual release name and controller namespace. Replace `ledger` in the last namespaced check with each real watched namespace in turn. Find the names in the NAMESPACE column of `kubectl get pvc -A` and compare them with the saved release settings.
+4. Confirm the context, then remove only the Helm release. The following commands assume the example release and controller namespace. In the last application check, replace `YOUR_NAMESPACE` with each actual namespace recorded for your runs. Confirm the names with `kubectl get pvc -A` before removal.
 
 ```bash
 kubectl config current-context
@@ -340,7 +251,7 @@ umask 077
 helm get manifest k8ator -n k8ator-system > k8ator-installed.yaml
 helm uninstall k8ator -n k8ator-system --wait
 kubectl get deployment,serviceaccount,role,rolebinding -n k8ator-system
-kubectl get pods,jobs,pvc,configmaps,role,rolebinding -n ledger
+kubectl get pods,jobs,pvc,configmaps,role,rolebinding -n YOUR_NAMESPACE
 kubectl get clusterrole,clusterrolebinding,pv
 ```
 

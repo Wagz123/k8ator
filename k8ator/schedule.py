@@ -375,9 +375,19 @@ class MemoryScheduleStore:
 class ConfigMapScheduleStore:
     """Durable records in the target namespace. The key is not runId alone."""
 
-    def __init__(self, kube, token):
+    def __init__(self, kube, token, *, namespace_uid=None):
         self.kube = kube
         self.token = token
+        self.namespace_uid = namespace_uid
+
+    def _matches(self, namespace, record):
+        # Quickstart follows new namespaces automatically. Never adopt a
+        # delegation copied from the previous incarnation of the same name.
+        if self.namespace_uid is None:
+            return True
+        delegation = record.get("delegation") or {}
+        return (record.get("namespace") == namespace and (record.get("plan") or {}).get("namespace") == namespace
+                and delegation.get("namespace") == namespace and delegation.get("namespaceUid") == self.namespace_uid)
 
     def create(self, record):
         namespace = record["namespace"]
@@ -396,7 +406,9 @@ class ConfigMapScheduleStore:
             raise ScheduleError("Caller cannot list schedule records in this namespace", status=403, code="forbidden")
         rows = []
         for item in (found or {}).get("items") or []:
-            rows.append({"resourceVersion": item["metadata"]["resourceVersion"], "record": json.loads(item["data"]["schedule"])})
+            record = json.loads(item["data"]["schedule"])
+            if self._matches(namespace, record):
+                rows.append({"resourceVersion": item["metadata"]["resourceVersion"], "record": record})
         return rows
 
     def get(self, namespace, run_id):
@@ -407,7 +419,10 @@ class ConfigMapScheduleStore:
             raise ScheduleError("Schedule is missing", status=404, code="missing")
         if isinstance(current, dict) and current.get("code"):
             raise ScheduleError("Caller cannot read the schedule record", status=403, code="forbidden")
-        return {"record": json.loads(current["data"]["schedule"]), "resourceVersion": current["metadata"]["resourceVersion"]}
+        record = json.loads(current["data"]["schedule"])
+        if not self._matches(namespace, record):
+            raise ScheduleError("Scheduled namespace identity changed", status=409, code="conflict")
+        return {"record": record, "resourceVersion": current["metadata"]["resourceVersion"]}
 
     def replace(self, namespace, run_id, record, resource_version):
         name = schedule_name(namespace, run_id)

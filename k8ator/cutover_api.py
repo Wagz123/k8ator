@@ -9,7 +9,7 @@ import hashlib
 import json
 from .image_pull import worker_spec
 from .worker_policy import configure_device, configure_nonroot
-from . import journal_codec
+from . import discovery, journal_codec
 import os
 import re
 import time
@@ -1468,7 +1468,7 @@ def admit_resume(token, payload, *, image, kube):
         plan = json.loads(raw)
     except (ValueError, TypeError) as error:
         raise CutoverAdmissionError("Saved cutover plan is invalid", code="plan-conflict") from error
-    if (not isinstance(plan, dict) or not image or plan.get("image") != image
+    if (not isinstance(plan, dict) or not discovery.matches_operation(plan) or not image or plan.get("image") != image
             or plan.get("namespace") != namespace or plan.get("runId") != run_id):
         raise CutoverAdmissionError("Saved cutover identities or worker image differ", status=409, code="plan-conflict")
     _check_ownership_policy(plan)
@@ -1533,7 +1533,8 @@ def admit_restore(token, payload, *, image, kube, abort=False):
         plan = json.loads((stored.get("data") or {}).get("plan.json") or "")
     except json.JSONDecodeError as error:
         raise CutoverAdmissionError("Stored plan is unreadable", code="plan-missing") from error
-    if plan.get("namespace") != namespace or plan.get("runId") != run_id or plan.get("image") != image:
+    if (not discovery.matches_operation(plan) or plan.get("namespace") != namespace
+            or plan.get("runId") != run_id or plan.get("image") != image):
         raise CutoverAdmissionError("Stored plan does not match this server", status=409, code="plan-conflict")
     args=FIXED_RESTORE
     name=restore_job_name(namespace,run_id)

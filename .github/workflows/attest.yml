@@ -1,4 +1,4 @@
-name: Attest published 0.2.0 checksums
+name: Attest published 0.2.1-beta.1 checksums
 on:
   workflow_dispatch:
     inputs:
@@ -9,7 +9,7 @@ on:
 permissions: {}
 jobs:
   attest:
-    if: github.repository == 'Wagz123/k8ator' && !github.event.repository.private && github.ref == 'refs/tags/v0.2.0' && github.actor == 'Wagz123' && github.triggering_actor == 'Wagz123'
+    if: github.repository == 'Wagz123/k8ator' && !github.event.repository.private && github.ref == 'refs/tags/v0.2.1-beta.1' && github.actor == 'Wagz123' && github.triggering_actor == 'Wagz123'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -25,7 +25,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$SUM" =~ ^[a-f0-9]{64}$ ]]
-          gh release download v0.2.0 --repo "$GITHUB_REPOSITORY"
+          gh release download v0.2.1-beta.1 --repo "$GITHUB_REPOSITORY"
           echo "$SUM  SHA256SUMS" | sha256sum -c -
           sha256sum --check --strict SHA256SUMS
           sha256sum SHA256SUMS > subjects
@@ -36,7 +36,7 @@ jobs:
             echo "::add-mask::$token"
             curl -fsS -H "Authorization: Bearer $token" \
               -H 'Accept: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json' \
-              "https://ghcr.io/v2/$repo/manifests/0.2.0" -o "$RUNNER_TEMP/manifest"
+              "https://ghcr.io/v2/$repo/manifests/0.2.1-beta.1" -o "$RUNNER_TEMP/manifest"
             printf '%s  ghcr.io/%s\n' "$(sha256sum "$RUNNER_TEMP/manifest" | cut -d' ' -f1)" "$repo" >> subjects
           done
           cat subjects >> "$GITHUB_STEP_SUMMARY"
@@ -46,4 +46,4 @@ jobs:
         with:
           subject-checksums: subjects
           predicate-type: https://github.com/Wagz123/k8ator/attestations/release/v1
-          predicate: '{"version":"0.2.0","source":"${{ github.sha }}","sha256sums":"${{ inputs.checksums }}"}'
+          predicate: '{"version":"0.2.1-beta.1","source":"${{ github.sha }}","sha256sums":"${{ inputs.checksums }}"}'

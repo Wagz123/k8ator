@@ -6,6 +6,9 @@
     "time": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
   },
   "properties": {
+    "quickstart": {"type": "boolean"},
+    "watchNamespaces": {"type": "array", "items": {"type": "string"}},
+    "confirmScopeChangeForRevision": {"type": "integer", "minimum": 2},
     "copyBudget": {
       "type": "object", "additionalProperties": false,
       "properties": {

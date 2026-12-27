@@ -1,5 +1,15 @@
-# Existing trusted workload namespaces. Install the controller in a separate dedicated namespace.
+# A nonempty list keeps the original scoped behavior and disables discovery.
+# List only trusted workload namespaces. Give the controller a separate namespace.
 watchNamespaces: []
+# With no explicit list, discover all current and future namespaces and PVCs.
+# Quickstart grants migration permissions across the cluster. Protected
+# namespaces are read-only in the application. RBAC is broader than this
+# application restriction. Only use this mode with trusted operators.
+# Set false for read-only inventory when watchNamespaces is empty.
+quickstart: true
+# Optional one-revision acknowledgement for a reviewed discovery scope change.
+# Leave unset for normal installs and same-mode upgrades.
+# confirmScopeChangeForRevision: 2
 # Extra administrator-qualified shared Linux filesystems with POSIX ACLs.
 sharedFilesystems: []
 # Probe admission for a POSIX worker with a downwardAPI write permit.
@@ -27,7 +37,7 @@ operators: []
 smbCoordinator:
   enabled: false
   # Full reference for the optional Linux AMD64 coordinator.
-  image: ghcr.io/wagz123/k8ator-coordinator:0.2.0
+  image: ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1
   serviceAccount: ""
   siteSecret: ""
   stateClaim: ""

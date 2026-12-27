@@ -1,10 +1,11 @@
 """Private controller console. Access is granted by Kubernetes pods/portforward RBAC."""
 import json
 from . import journal_codec
+from .discovery import Discovery
 import os
 import re
 import time
-from threading import Lock
+from threading import Lock, Thread
 from urllib.parse import parse_qs, quote
 
 from .group_cutover import RUN_LABEL, journal_config_name, plan_config_name
@@ -63,7 +64,17 @@ def attributes(group, resource, verb, namespace="", name=""):
 
 # Include cluster-scoped objects even for a single-namespace install. A namespaced claim
 # can still require inspection and reservation of a cluster-scoped volume.
-def required_access(scope):
+def required_access(scope, discovery=None):
+    if discovery:
+        yield attributes("", "namespaces", "list")
+        yield attributes("", "persistentvolumeclaims", "list")
+        if discovery.mode == "inventory":
+            for verb in ("get", "list"):
+                yield attributes("storage.k8s.io", "storageclasses", verb)
+            return
+        # The quickstart ClusterRole grants the same workload permissions
+        # cluster-wide. Ask once per permission, never once per discovered ns.
+        scope = ("",)
     for group, resource, verbs in [
         ("", "persistentvolumes", "get update patch"),
         ("storage.k8s.io", "storageclasses", "get list"),
@@ -73,7 +84,8 @@ def required_access(scope):
     ]:
         for verb in verbs.split():
             yield attributes(group, resource, verb)
-    yield attributes("", "namespaces", "get", name="kube-system")
+    if not discovery:
+        yield attributes("", "namespaces", "get", name="kube-system")
     for ns in scope:
         yield attributes("", "namespaces", "get", name=ns)
         for group, resources, verbs in [
@@ -98,19 +110,56 @@ class Access:
     """Cache startup checks. Every actual operation still passes Kubernetes authorization."""
 
     def __init__(self, scope, mode, executor, kube, token):
-        if mode not in ("scoped", "lab") or not scope or not re.fullmatch(
+        discovering = "K8ATOR_DISCOVERY" in os.environ
+        if mode not in ("scoped", "lab") or (mode != "scoped" if discovering else not scope) or not re.fullmatch(
                 r"system:serviceaccount:[a-z0-9-]+:k8ator-controller", executor):
             raise ValueError("Invalid controller identity, scope or mode")
+        self.discovery = Discovery(scope, executor.split(":")[2]) if discovering else None
         if set(scope).intersection({"default", "kube-system", "kube-public", "kube-node-lease", executor.split(":")[2]}):
             raise ValueError("Use a separate trusted namespace for migration targets")
         self.scope, self.mode, self.executor = tuple(scope), mode, executor
         self.kube, self.token = kube, token
         self.lock, self.expires = Lock(), 0
         self.state = {"ready": False, "problems": ["Checking access"]}
+        self.probe_lock = Lock()
+        self.checking = False
 
-    def check(self):
+    def live(self, ns, uid):
+        """A stale client or previous discovery pass cannot act on a replacement."""
+        if not self.discovery:
+            return ns in self.scope
+        if not self.discovery.eligible(ns) or not uid:
+            return False
+        try:
+            item = self.kube("GET", "/api/v1/namespaces/" + ns, None, self.token())
+            return self.discovery.identity(ns, item) == uid
+        except (OSError, ValueError, AttributeError, TypeError):
+            return False
+
+    def probe(self):
+        """Never make the short HTTP readiness probe wait for Kubernetes reviews."""
+        if not self.discovery:
+            return self.check()
+
+        def refresh():
+            try:
+                self.check(force=True)
+            finally:
+                with self.probe_lock:
+                    self.checking = False
+
+        with self.probe_lock:
+            remaining = self.expires - time.monotonic()
+            if remaining <= (30 if self.state["ready"] else 0) and not self.checking:
+                self.checking = True
+                Thread(target=refresh, name="k8ator-access", daemon=True).start()
+            if remaining <= 0:
+                return {"ready": False, "problems": ["Checking access"]}
+            return self.state
+
+    def check(self, *, force=False):
         with self.lock:
-            if self.expires > time.monotonic():
+            if not force and self.expires > time.monotonic():
                 return self.state
             problems = []
             try:
@@ -120,14 +169,14 @@ class Access:
                 if identity.get("status", {}).get("userInfo", {}).get("username") != self.executor:
                     problems.append("Unexpected controller identity")
                 else:
-                    for attr in required_access(self.scope):
+                    for attr in required_access(self.scope, self.discovery):
                         review = self.kube("POST", "/apis/authorization.k8s.io/v1/selfsubjectaccessreviews",
                                            {"apiVersion": "authorization.k8s.io/v1", "kind": "SelfSubjectAccessReview",
                                             "spec": {"resourceAttributes": attr}}, token)
-                        if not review.get("status", {}).get("allowed"):
+                        if review.get("status", {}).get("allowed") is not True or review["status"].get("denied"):
                             resource = attr["resource"] + ("/" + attr["subresource"] if "subresource" in attr else "")
                             problems.append(f"{attr.get('namespace', 'cluster')} · {attr['verb']} {resource}")
-            except (OSError, ValueError, AttributeError):
+            except (OSError, ValueError, AttributeError, TypeError):
                 problems.append("Could not verify Kubernetes access")
             self.state = {"mode": self.mode, "account": "k8ator-controller", "namespaces": self.scope,
                           "ready": not problems, "problems": problems}
@@ -310,7 +359,8 @@ def prepare(payload, snapshot, kube, token):
     if (set(payload) != {"namespace", "action", "rows"} or action not in ("provision", "approve")
             or not isinstance(rows, list) or not 1 <= len(rows) <= 200):
         raise PreparationError("Review the claims again before preparing them.")
-    inventory = {item["name"]: item for item in snapshot["inventory"]["claims"] if item["ns"] == ns}
+    inventory = {item["name"]: item for item in snapshot["inventory"]["claims"]
+                 if item["ns"] == ns and not item.get("readOnly")}
     classes = {item["name"]: item for item in snapshot["classes"]}
     collection = "/api/v1/namespaces/" + ns + "/persistentvolumeclaims"
     tasks = []

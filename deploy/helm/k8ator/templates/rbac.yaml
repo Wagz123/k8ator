@@ -1,9 +1,9 @@
 {{- $name := printf "%s-%s" .Release.Namespace .Release.Name | trunc 49 | trimSuffix "-" -}}
 {{- $id := printf "%s-%s" $name (printf "%s/%s" .Release.Namespace .Release.Name | sha256sum | trunc 8) -}}
 {{- if and (ne (toString .Values.parallelCopies) "auto") (or (not (regexMatch "^([1-9][0-9]?|1[0-9][0-9]|200)$" (toString .Values.parallelCopies))) (and (gt (int .Values.parallelCopies) 1) (empty .Values.copyNode))) }}{{ fail "Use auto or 1-200 copies and specify a common copyNode for fixed parallel execution" }}{{ end }}
-{{- $watch := required "Specify watchNamespaces with at least one trusted workload namespace" .Values.watchNamespaces -}}
-{{- if not (kindIs "slice" $watch) }}{{ fail "watchNamespaces must be an array" }}{{ end }}
-{{- if eq (len $watch) 0 }}{{ fail "At least one trusted workload namespace is required" }}{{ end }}
+{{- include "k8ator.validateScope" . -}}
+{{- $mode := include "k8ator.mode" . -}}
+{{- $watch := .Values.watchNamespaces -}}
 {{- if ne (len $watch) (len (uniq $watch)) }}{{ fail "Duplicate watch namespace" }}{{ end }}
 {{- if dig "lab" "clusterAdmin" false (dict "lab" (default dict .Values.lab)) }}{{ fail "Only scoped controller permissions are supported" }}{{ end }}
 apiVersion: v1
@@ -21,48 +21,7 @@ metadata:
   name: {{ $id }}
   namespace: {{ $ns | quote }}
 rules:
-- apiGroups: [""]
-  resources: ["persistentvolumeclaims", "pods"]
-  verbs: [get, list, watch, create, patch, delete]
-- apiGroups: [""]
-  resources: ["persistentvolumeclaims"]
-  verbs: [update]
-- apiGroups: [""]
-  resources: ["resourcequotas", "events"]
-  verbs: ["list"]
-- apiGroups: [""]
-  resources: ["pods/eviction"]
-  verbs: [create]
-- apiGroups: ["groupsnapshot.storage.k8s.io"]
-  resources: [volumegroupsnapshots]
-  verbs: [get, create]
-- apiGroups: [""]
-  resources: ["pods/log"]
-  verbs: [get]
-- apiGroups: [""]
-  resources: ["configmaps"]
-  verbs: [get, list, create, update, patch]
-- apiGroups: [""]
-  resources: ["serviceaccounts"]
-  verbs: [get, create]
-- apiGroups: ["apps"]
-  resources: [deployments, replicasets, statefulsets, daemonsets]
-  verbs: [get, list, watch]
-- apiGroups: ["apps"]
-  resources: [deployments, statefulsets, deployments/scale, statefulsets/scale, replicasets/scale]
-  verbs: [get, update, patch]
-- apiGroups: ["batch"]
-  resources: [jobs, cronjobs]
-  verbs: [get, list, watch]
-- apiGroups: ["batch"]
-  resources: [jobs]
-  verbs: [create, patch, delete]
-- apiGroups: ["autoscaling"]
-  resources: [horizontalpodautoscalers]
-  verbs: [get, list, watch]
-- apiGroups: ["rbac.authorization.k8s.io"]
-  resources: [roles, rolebindings]
-  verbs: [get, list, create, delete]
+{{ include "k8ator.workloadRules" $ }}
 {{- range $p := $.Values.workloadPolicies }}
 {{- if hasKey $p "git" }}{{ fail "Repository credentials and Git updates have been removed" }}{{ end }}
 {{- if not (has $p.namespace $watch) }}{{ fail "Workload policy namespace outside watchNamespaces" }}{{ end }}
@@ -98,9 +57,6 @@ rules:
 {{- end }}
 {{- end }}
 {{- end }}
-- apiGroups: ["snapshot.storage.k8s.io"]
-  resources: [volumesnapshots]
-  verbs: [get, list, create, delete]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -117,6 +73,19 @@ kind: ClusterRole
 metadata:
   name: {{ $id }}
 rules:
+{{- if eq $mode "inventory" }}
+- apiGroups: [""]
+  resources: ["namespaces", "persistentvolumeclaims"]
+  verbs: [list]
+- apiGroups: [storage.k8s.io]
+  resources: [storageclasses]
+  verbs: [get, list]
+{{- else }}
+{{- if eq $mode "quickstart" }}
+# The same workload permissions cover current and future namespaces.
+# Protected namespaces are a controller policy, not a Kubernetes RBAC boundary.
+{{ include "k8ator.workloadRules" . }}
+{{- end }}
 - apiGroups: [""]
   resources: ["persistentvolumes"]
   verbs: [get, update, patch]
@@ -130,8 +99,12 @@ rules:
   verbs: [get]
 - apiGroups: [""]
   resources: [namespaces]
+{{- if eq $mode "scoped" }}
   resourceNames: {{ append $watch "kube-system" | toJson }}
   verbs: [get]
+{{- else }}
+  verbs: [get, list]
+{{- end }}
 - apiGroups: [""]
   resources: [nodes]
   verbs: [get, list]
@@ -146,15 +119,16 @@ rules:
 - apiGroups: [snapshot.storage.k8s.io]
   resources: [volumesnapshotclasses, volumesnapshotcontents]
   verbs: [get]
+# Per-run PV permissions are named and checked by the Kubernetes RBAC authorizer.
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [clusterroles, clusterrolebindings]
+  verbs: [get, create]
+{{- end }}
 {{- if .Values.consoleUsers }}
 - apiGroups: [authentication.k8s.io]
   resources: [tokenreviews]
   verbs: [create]
 {{- end }}
-# Per-run PV permissions are named and checked by the Kubernetes RBAC authorizer.
-- apiGroups: [rbac.authorization.k8s.io]
-  resources: [clusterroles, clusterrolebindings]
-  verbs: [get, create]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

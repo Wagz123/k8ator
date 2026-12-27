@@ -6,6 +6,7 @@ if [[ $# != 4 || ! $1 =~ ^(amd64|arm64)$ || ! $4 =~ ^[0-9a-f]{40}$ ]]; then
     exit 2
 fi
 arch=$1
+version=0.2.1-beta.1
 updates=$(cd "$2" && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
@@ -47,25 +48,25 @@ printf '%s  %s\n' "$hash" "$src/patches/APKINDEX.tar.gz" | sha256sum -c -
 common=(--network=none --pull=never --platform "linux/$arch"
     --timestamp 0 --omit-history --identity-label=false
     --label "org.opencontainers.image.revision=$revision"
-    --label "org.opencontainers.image.version=0.2.0"
+    --label "org.opencontainers.image.version=$version"
     --label "org.opencontainers.image.source=https://github.com/Wagz123/k8ator"
     --label "org.opencontainers.image.licenses=MPL-2.0")
 archive() {
-    local name=$1 ref=$2 asset=$1-0.2.0-$arch
+    local name=$1 ref=$2 asset=$1-$version-$arch
     [[ $(podman image inspect --format '{{.Os}}/{{.Architecture}}' "$ref") == "linux/$arch" ]]
     podman run --rm --arch "$arch" --pull=never --network=none --read-only -i --entrypoint python "$ref" - "$revision" "$asset" \
         < "$src/deploy/build/image-inventory.py" > "$out/$asset.spdx.json"
-    skopeo --override-arch "$arch" copy "containers-storage:$ref" "docker-archive:$src/$asset.tar:ghcr.io/wagz123/$name:0.2.0"
+    skopeo --override-arch "$arch" copy "containers-storage:$ref" "docker-archive:$src/$asset.tar:ghcr.io/wagz123/$name:$version"
     gzip -n -1 -c "$src/$asset.tar" > "$out/$asset.tar.gz"
 }
-image=localhost/k8ator-core:release-$revision-$arch
+image=localhost/k8ator-core:$version-$revision-$arch
 podman build "${common[@]}" --build-arg "BUILDPLATFORM=linux/$(podman info --format '{{.Host.Arch}}')" \
     --build-arg "TARGETARCH=$arch" --build-arg "SQLITE_BUILDER=$compiler" \
     --build-arg "RUNTIME_IMAGE=$runtime" -t "$image" -f "$src/Dockerfile" "$src"
 archive k8ator "$image"
 
 # Only the SMB image and its coordinator need the Python SMB dependencies.
-smb_image=localhost/k8ator-smb:release-$revision-$arch
+smb_image=localhost/k8ator-smb:$version-$revision-$arch
 wheels=$updates/wheels
 mkdir -p "$src/smb/wheels"
 cp "$src/deploy/build/smb-linux-$arch.lock" "$src/smb/"
@@ -93,7 +94,7 @@ if [[ $arch == amd64 ]]; then
     mkdir "$src/coordinator"
     cp "$updates/kubectl" "$src/coordinator/"
     (cd "$src/coordinator" && grep '  kubectl$' "$src/deploy/build/kubectl/checksums" | sha256sum -c -)
-    coordinator=localhost/k8ator-coordinator:release-$revision-$arch
+    coordinator=localhost/k8ator-coordinator:$version-$revision-$arch
     podman build "${common[@]}" --build-arg "BASE_IMAGE=$smb_image" \
         -t "$coordinator" -f "$src/deploy/build/coordinator.Dockerfile" "$src/coordinator"
     archive k8ator-coordinator "$coordinator"

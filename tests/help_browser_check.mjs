@@ -163,9 +163,10 @@ async function inspectParameters() {
       }
       return {count,rows,helm};
     },{columns,width});
-    assert.equal(result.helm.length,52);
-    assert.equal(new Set(result.helm).size,52);
-    for (const key of ['operators[].kind','copyBudget.businessHours.days','workloadPolicies[].manager.classPath'])
+    assert.equal(result.helm.length,54);
+    assert.equal(new Set(result.helm).size,54);
+    for (const key of ['watchNamespaces','quickstart','confirmScopeChangeForRevision',
+                       'operators[].kind','copyBudget.businessHours.days','workloadPolicies[].manager.classPath'])
       assert.ok(result.helm.includes(key),key);
     console.log(width+'px, '+result.count+' parameter tables, '+result.rows+' rows');
   }
@@ -215,6 +216,12 @@ try {
   assert.match(await page.innerText('#helpDialog'),/unique identifier/);
   assert.ok(await page.locator('#helpDialog .helpSteps strong').count()>=5);
   seen.add('terms');
+  await page.fill('#helpDialog input','quickstart');
+  await click('.helpMatches [data-topic=discovery]');
+  assert.match(await page.innerText('#helpDialog'),/kubectl get pvc -A/);
+  assert.match(await page.innerText('#helpDialog'),/invented examples/);
+  assert.match(await page.innerText('#helpDialog'),/trusted cluster administrators/);
+  seen.add('discovery');
   await page.fill('#helpDialog input','shared folder');
   await click('.helpMatches [data-topic=unixNfs]');
   assert.match(await page.innerText('#helpTitle'),/network share/);
@@ -242,7 +249,8 @@ try {
     /Never delete a workload namespace/);
   await follow('start',/safe removal checklist/);
   await follow('support',/one Kubernetes cluster/);
-  await follow('helm',/watchNamespaces/,/cloneDrivers/,/copyBudget/);
+  await follow('helm',/watchNamespaces/,/cloneDrivers/,/copyBudget/,/kubectl get pvc -A/,
+    /--version 0\.2\.1-beta\.1 -n k8ator-system --create-namespace/,/--set quickstart=false/);
   await follow('images',/image.pullPolicy/,/IfNotPresent/,/ErrImageNeverPull/);
   await click('.helpQuick [data-reference]');
   assert.match(await page.innerText('.helpReference table'),/image\.pullSecrets/);

@@ -1,3 +1,4 @@
+{{- $mode := include "k8ator.mode" . -}}
 {{- if or .Values.mountRecoveryIntervalSeconds .Values.mountRecoveryNodes .Values.mountRecoveryMonitor .Values.mountRecoveryStandby .Values.nvmeNamespaceRescan .Values.kubeletRootDir }}
 {{- fail "Node recovery has been removed. Reset Helm values and omit the retired node settings." }}
 {{- end }}
@@ -108,6 +109,10 @@ spec:
           value: {{ .Values.workloadPolicies | toJson | quote }}
         - name: K8ATOR_CONTROLLER
           value: "scoped"
+        {{- if ne $mode "scoped" }}
+        - name: K8ATOR_DISCOVERY
+          value: {{ $mode | quote }}
+        {{- end }}
         - name: K8ATOR_IMAGE_PULL_POLICY
           value: {{ $image.pullPolicy | quote }}
         - name: K8ATOR_IMAGE_PULL_SECRETS
@@ -119,7 +124,9 @@ spec:
         - name: K8ATOR_NAMESPACES
           value: {{ join "," .Values.watchNamespaces | quote }}
         - {name: K8ATOR_EXECUTOR, value: "system:serviceaccount:{{ .Release.Namespace }}:k8ator-controller"}
+        {{- if ne $mode "inventory" }}
         - {name: K8ATOR_RECONCILE, value: "1"}
+        {{- end }}
         - {name: K8ATOR_SCHEDULE_NAMESPACE, value: {{ join "," .Values.watchNamespaces | quote }}}
         readinessProbe:
           exec:

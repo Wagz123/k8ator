@@ -9,7 +9,7 @@
       "Your first migration",
       "K8ator is designed for temporary installation during a migration project. Use the safe removal checklist after verification and recovery decisions. Practice on a disposable app such as invoices with one ext4 or XFS filesystem. A claim (PVC) is the name the app uses to find its storage. Test a backup, confirm your destination and agree on downtime.",
       [
-        "1. Find the app • In Inventory search for invoices. Check the namespace and open the claim name to see its disk and consumers. Select the claim or choose Select workload. Check the count and choose Plan migration.",
+        "1. Find the app • Run kubectl get pvc -A and find your app’s claim in the NAME column. Use its NAMESPACE in Inventory. Open a claim name to see which Pods use it. Check the claim or choose Select workload. Check the count and choose Plan migration.",
         "2. Choose new storage • For one claim, leave Destination type at StorageClass. Select the approved Target StorageClass, keep automatic creation checked and leave Staging PVC blank. For several claims use Apply to checked, then review every row.",
         "3. Choose downtime • Use One-pass copy to stop the app for the whole move or Two-stage copy to copy first while the app runs. Check link preservation, temporary storage and any schedule. For direct cloning, leave the snapshot class blank.",
         "4. Plan shutdown • Find all apps or Pods that can change data on the volume. These are writers. Choose Have K8ator stop an app for an eligible workload or stop it yourself. Include background jobs and clients outside the cluster. Prevent scheduled starts and automatic restarts. For one pass, stop everything you manage manually before copying.",
@@ -66,7 +66,18 @@
       "Storage inventory",
       "Each row shows a persistent volume claim (PVC), the named request an app uses to find its storage. Several apps can use one claim. Counts at the top cover the full inventory.",
       "For your first check, open a claim by name. Compare its namespace and volume with the installer’s records. Refresh to update the list. Only select a claim and choose Plan migration once you know which storage should move.",
-      "Only visible namespaces are listed. If the list looks incomplete, clear filters and check controller access. Local staging mode shows worker reports in Run history."
+      "Quickstart shows current and future namespaces. Choose Refresh to load new claims. A restricted installation lists only its approved namespaces. Local staging mode shows worker reports in Run history."
+    ],
+    discovery: [
+      "Cluster inventory and migration access",
+      "Quickstart discovers existing and new app namespaces automatically. Selectable means you can include the claim in a plan. Review, approval and storage checks still apply.",
+      [
+        "Find your namespace • Run kubectl get pvc -A. Find your claim under NAME and read NAMESPACE on that row. Names like ledger or shop are invented examples of app namespaces. Neither is a K8ator component, custom resource definition (CRD) or required name.",
+        "See new claims • Choose Refresh. No administrator action or Helm upgrade is needed for newly created app namespaces. Clear Selectable only to see claims with restrictions. An empty namespace can appear in the filter before it has claims.",
+        "Read-only • Open the claim name for the reason. K8ator protects system and controller namespaces to avoid disrupting cluster services. Limited details do not tell you whether a Pod uses the claim. If identity or access changed, reload and check the namespace and volume again.",
+        "Limit access • To operate on a chosen set of apps, ask the installer to put their existing namespaces in watchNamespaces. With that list empty, quickstart=false provides inventory only. Changing a dashboard filter never changes permissions."
+      ].join('\n'),
+      "Quickstart uses broad Kubernetes permissions. Only trusted cluster administrators should open its port forward. K8ator enforces protected namespace exclusions in the application. Kubernetes RBAC does not enforce those exclusions on the controller account."
     ],
     claims: [
       "Persistent volume claims (PVCs)",
@@ -94,27 +105,30 @@
     ],
     controller: [
       "Controller access",
-      "The controller is the service that runs approved migrations. This box lists the namespaces it watches and any permissions that are missing.",
+      "The controller runs approved migrations. Expand this box to check migration access and missing permissions. Inventory only allows browsing. Quickstart includes eligible current and future app namespaces.",
       "Expand the status. If access is incomplete, ask the installer to check the watched namespaces, k8ator-controller account and listed permissions. Refresh after a correction. Read Helm settings to identify optional capabilities.",
       "Ready covers the controller checks shown. Workers still need admission, placement, data access and suitable storage. Cluster-wide administrator access is unnecessary. Never grant it to clear a failed check."
     ],
     security: [
       "Console security and permissions",
-      "The dashboard can stop apps and change their storage across every namespace watched by this controller. Treat access like an administrator login.",
+      "Quickstart grants the controller broad permissions across namespaces, including stopping apps, creating Pods and claims, changing volumes and granting access for migration tasks. Only trusted cluster administrators should open the Quickstart port forward.",
       [
         "Connect locally • A port forward connects your computer to the dashboard. Use kubectl port-forward with address 127.0.0.1 on a trusted computer. By default any user or program that can reach this connection can operate the dashboard. Press Ctrl+C in that terminal to close it. This does not cancel a migration.",
         "Separate responsibilities • operators controls who can open the forward through the chart’s grants. Optional consoleUsers adds a login for named users. All signed-in operators have the same migration scope.",
-        "Review access • The controller can create Pods, change storage bindings and manage approved workloads. Limit access to the controller and watched namespaces, including who can create Pods or use powerful worker accounts."
+        "Review access • K8ator keeps protected namespaces read-only in the application. Kubernetes RBAC does not enforce those exclusions on the controller account. Restrict access to the controller, its namespace, its accounts and its port forward. Choose explicit watchNamespaces if broad access is unsuitable."
       ].join('\n'),
       "Never expose the console publicly. Keep credentials out of drafts, screenshots and support requests. A Pod can access sensitive data through mounted volumes even with limited Kubernetes permissions."
     ],
     helm: [
       "Helm settings and installation checks",
-      "Helm installs a package called a chart. Its values file tells the controller which namespaces to watch and who can open the dashboard. Ask the installer to confirm the settings. You cannot change them from this screen.",
+      "Helm installs a package called a chart. Use one controller in a dedicated namespace. The default gives it broad migration permissions for current and future app namespaces. Restrict console access to trusted cluster administrators.",
       [
-        "Scope • Install one controller in a dedicated namespace such as k8ator-system. List existing app namespaces such as ledger in watchNamespaces. Keep the controller namespace off that list. No second controller should manage the same apps.",
+        "Fresh Quickstart installation • helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.1 -n k8ator-system --create-namespace",
+        "Connect locally • kubectl -n k8ator-system port-forward --address 127.0.0.1 deploy/k8ator-controller 18082:8080",
+        "Open the dashboard • On that trusted workstation open http://127.0.0.1:18082/. Run kubectl get pvc -A to find the actual NAMESPACE for your claim. Quickstart includes eligible app namespaces automatically. Choose Refresh to see new claims.",
+        "Scope • For restricted access, list only existing trusted app namespaces in watchNamespaces. Keep the controller namespace separate. To list claims without allowing migrations, use --set quickstart=false and an empty watchNamespaces list. Never install a second controller for the same apps.",
         "Access • Run kubectl auth whoami on the right cluster. For a User entry under operators, use the exact Username. The chart lets that user open the dashboard for every watched namespace. Review consoleUsers for optional login and workloadPolicies for app control.",
-        "Storage • Ask the installer about stateStorageClass for temporary space, cloneDrivers for temporary copies and sharedFilesystems for approved shared storage. Check each source and destination even when these options are set.",
+        "Advanced settings • Use explicit watchNamespaces for private handoffs, SMB coordination, cloneDrivers and parallelDrivers, sharedFilesystems, elevated workers, workload policies or bulkVolumeInventory. Check placement, file permissions and storage compatibility before starting.",
         "Capacity • parallelDrivers approves drivers for concurrent copies. parallelCopies limits one plan. copyBudget shares capacity across plans. bulkVolumeInventory allows wider volume listings. Review worker permissions, image access and any SMB coordinator before a disposable trial."
       ].join('\n'),
       "Before an upgrade, finish or safely stop older work, preserve the original release and journals, and review rendered permissions. Keep one scheduler version active. Never discard a schedule or change a running plan’s images to force a retry."
@@ -142,13 +156,13 @@
     search: [
       "Find a claim",
       "Search narrows the inventory as you type. The adjacent filters apply at the same time.",
-      "Try part of a claim, volume or workload name, such as orders. In the connected inventory you can also search a label or driver. Clear the text and reset filters to see more.",
+      "Try a claim name, namespace or storage class. A claim with full details also supports searches by volume, workload, label or driver. Clear the text and reset filters to see more.",
       "Hidden rows stay selected. Check the total on Plan migration before you continue."
     ],
     namespace: [
       "Namespace",
       "A namespace is a named area of the cluster, often dedicated to one app or team. Two apps in different namespaces can have identically named claims.",
-      "Choose the area where the app runs. For an existing target or run lookup, enter the exact original namespace, for example orders.",
+      "Run kubectl get pvc -A and read NAMESPACE on your claim’s row. Use that exact app namespace for the plan and later lookups. For example, ledger would mean an app namespace someone created in their own cluster. It has no special meaning in K8ator.",
       "Keep sources, staging claims and application workloads together in one namespace. Use separate plans for different namespaces."
     ],
     classFilter: [
@@ -172,7 +186,7 @@
     pick: [
       "Select claims for a migration",
       "A checkmark adds this claim to your plan. Opening its name just shows details.",
-      "Use Select all for eligible rows matching the filters. Select workload includes its eligible claims even outside the filters. Clear selection removes all checkmarks.",
+      "Filter to the app namespace first. Select all includes eligible matching rows. Select workload includes the app’s eligible claims even outside the filters. Clear selection removes all checkmarks.",
       "Selections survive filtering. Include every disk the app needs for a consistent restart. A plan accepts 1 to 200 claims. One coordinator records and verifies the group before switching. Keep each application together when splitting larger selections."
     ],
     owners: [
@@ -616,7 +630,7 @@
     history: [
       "Run history",
       "A run is a saved migration. A pass is one copy or comparison within it. This page can show scheduled work, active runs or reports from a standalone worker.",
-      "Refresh and find the namespace and run ID. Open a run to see its next step. If it is missing, use Find a run with the original values.",
+      "Refresh and find the namespace and run ID. Open a run to see its next step. If it is missing, refresh Inventory and check namespace access before using Find a run with the original values. Inventory-only installations cannot manage runs.",
       "A completed copy can still need final sync, verification or restart. Local worker reports alone cannot establish that the app has switched."
     ],
     lookup: [
@@ -793,7 +807,8 @@
     smbGroup:['portableSmb','smbRecovery'], smbRecovery:['portableSmb','smbSetup','smbGroup'],
     unixNfs:['workerAccess','links','online','fileRecovery'], nodes:['binding','private','block'],
     terms:['mode','mount','identity','metadata','gitops'],
-    inventory:['pick','inspector','controller'], inspector:['owners','mode','binding','snapshot'],
+    inventory:['pick','inspector','controller','discovery'], inspector:['owners','mode','binding','snapshot'],
+    discovery:['start','inventory','controller','helm','security'],
     plan:['bulk','draft','schedule','apps','review'], destination:['stage','manual','auto'],
     manual:['manualName','uid','version','manualRows'], bulk:['pattern','target','stage','remove'],
     apps:['scale','evictions','gitops','owners','groupPoint'], method:['online','offline','clone','links','unixNfs'],
@@ -813,8 +828,10 @@
   // documentation and give every setting an explicit omission rule.
   const columns = ['Parameter','Input format and possible inputs','Description','Default if omitted'];
   const references = [
-    {group:"Helm chart", name:"Namespaces and operator access", topics:["login", "security", "controller", "namespace"], rows:[
-      ["`watchNamespaces`", "List of unique DNS labels, 1–63 characters each. Use existing trusted workload namespaces.", "Selects where the controller may work. Excludes the release namespace, `default`, `kube-system`, `kube-node-lease` and `kube-public`.", "Required. The packaged `[]` fails rendering."],
+    {group:"Helm chart", name:"Namespaces and operator access", topics:["login", "security", "controller", "namespace", "discovery"], rows:[
+      ["`watchNamespaces`", "List of unique DNS labels, 1–63 characters each. Use existing trusted app namespaces.", "A nonempty list limits migration to those namespaces and disables cluster discovery. Keep the controller namespace separate.", "`[]` uses `quickstart` to choose the discovery mode."],
+      ["`quickstart`", "Boolean `true` or `false`.", "With an empty namespace list, true enables migration in eligible current and future app namespaces. False gives read-only cluster inventory. An explicit namespace list takes precedence.", "`true`"],
+      ["`confirmScopeChangeForRevision`", "Integer of 2 or greater matching the intended Helm upgrade revision.", "For upgrades into Quickstart or inventory only, confirm the exact revision Helm requests after resolving active work and reviewing the grants. Omit on later upgrades.", "Unset. Required when entering either discovery mode from a different mode or when the previous Deployment is missing."],
       ["`operators`", "List of objects with `kind` and `name`.", "Grants console discovery and port forwarding in the release namespace.", "`[]`. Supply access separately."],
       ["`operators[].kind`", "Case-sensitive `User` or `Group`.", "Selects the Kubernetes RBAC subject type.", "Required per entry."],
       ["`operators[].name`", "Nonempty Kubernetes principal string. Excludes `system:anonymous`, `system:authenticated`, `system:unauthenticated` and `system:serviceaccounts`.", "Names the exact user or group. Avoid broad groups.", "Required per entry."],
@@ -826,7 +843,7 @@
       ["`image`", "Mapping of repository, version and pull settings below.", "Configures the core and SMB worker images. Each nested override changes only that setting.", "Packaged settings below."],
       ["`image.repository`", "Image repository string without tag or digest.", "Selects the controller and general workers.", "`ghcr.io/wagz123/k8ator`"],
       ["`image.smbRepository`", "Image repository string without tag or digest.", "Selects the SMB worker image separately.", "`ghcr.io/wagz123/k8ator-smb`"],
-      ["`image.tag`", "Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens.", "Selects the tag for both repositories unless that image has a digest.", "`\"\"` resolves to chart appVersion `0.2.0`."],
+      ["`image.tag`", "Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens.", "Selects the tag for both repositories unless that image has a digest.", "`\"\"` resolves to chart appVersion `0.2.1-beta.1`."],
       ["`image.digest`", "Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits.", "Pins the core image and overrides its tag.", "`\"\"`. Use the effective tag."],
       ["`image.smbDigest`", "Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits.", "Pins the SMB worker independently. Use its own digest.", "`\"\"`. Use the effective tag."],
       ["`image.pullPolicy`", "`Always`, `IfNotPresent` or `Never`.", "Controls registry lookup and cache use for the controller, coordinator and workers. With `Never`, preload each image on every eligible node.", "`IfNotPresent`"],
@@ -891,7 +908,7 @@
       ["`privateHandoffs`", "Boolean `true` or `false`.", "Creates the handoff queue ConfigMap and scoped Role and RoleBinding. A queue alone cannot move a share.", "`false`"],
       ["`smbCoordinator`", "Mapping of the fields below.", "Configures the optional coordinator, separate from the SMB worker.", "Packaged settings below, disabled."],
       ["`smbCoordinator.enabled`", "Boolean `true` or `false`. Requires `privateHandoffs: true` when enabled.", "Deploys one Linux AMD64 coordinator replica.", "`false`"],
-      ["`smbCoordinator.image`", "Nonempty image reference string with approved tag or digest.", "Chooses the coordinator independently of `image.tag` and worker digests.", "`ghcr.io/wagz123/k8ator-coordinator:0.2.0`"],
+      ["`smbCoordinator.image`", "Nonempty image reference string with approved tag or digest.", "Chooses the coordinator independently of `image.tag` and worker digests.", "`ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1`"],
       ["`smbCoordinator.serviceAccount`", "Existing dedicated ServiceAccount name in the release namespace. Exclude `default` and `k8ator-controller`.", "Supplies the separately authorized coordinator identity.", "`\"\"`. Required when enabled."],
       ["`smbCoordinator.siteSecret`", "Name of an existing immutable Secret in the release namespace.", "Supplies the `site.json` policy. Enter only the resource name.", "`\"\"`. Required when enabled."],
       ["`smbCoordinator.stateClaim`", "Name of an existing dedicated writable PVC in the release namespace.", "Persists private state. The non-root coordinator must create and reopen a mode `0700` directory.", "`\"\"`. Required when enabled."]
@@ -900,11 +917,12 @@
     ]},
     {group:"Helm installation", name:"Base values example", topics:["helm"],
       intro:"The complete Helm values reference lists every chart field, including nested policies. This small starting set is enough to check which namespaces the controller can reach, who can open the console and which image it will run.", rows:[
-      ["`watchNamespaces`", "List of distinct existing workload namespace names. Use `[ledger]` for this example.", "Creates scoped access to each trusted workload namespace. Keep the controller in a separate namespace.", "Required. The empty list prevents rendering."],
+      ["`watchNamespaces`", "List of existing trusted app namespaces. Replace `<your-app-namespace>` with the NAMESPACE from `kubectl get pvc -A`.", "Providing a nonempty list restricts migration to these apps. Keep the controller separate.", "`[]` uses `quickstart`."],
+      ["`quickstart`", "Boolean `true` or `false`.", "With an empty list, choose true for migration in eligible app namespaces or false for inventory only.", "`true`"],
       ["`operators`", "List of `kind` and `name` objects, using Kubernetes `User` or `Group` principals.", "Grants console discovery and port forwarding. The example grants one named user access.", "`[]`. Arrange access separately."],
       ["`image.repository`", "Repository string without a tag or digest.", "Selects the controller and core worker repository.", "`ghcr.io/wagz123/k8ator`"],
       ["`image.smbRepository`", "Repository string without a tag or digest.", "Selects the separate SMB worker repository.", "`ghcr.io/wagz123/k8ator-smb`"],
-      ["`image.tag`", "Quoted registry tag such as `\"0.2.0\"`.", "Selects the core and SMB worker version unless the corresponding digest is supplied.", "`\"\"` resolves to `0.2.0` for this chart."],
+      ["`image.tag`", "Quoted registry tag such as `\"0.2.1-beta.1\"`.", "Selects the core and SMB worker version unless the corresponding digest is supplied.", "`\"\"` resolves to `0.2.1-beta.1` for this chart."],
       ["`image.pullPolicy`", "`Always`, `IfNotPresent` or `Never`.", "Controls image retrieval. With `Never` the image must already be on the node.", "`IfNotPresent`"],
       ["`image.pullSecrets`", "List of distinct registry Secret names.", "Adds references in each applicable Pod's own namespace.", "`[]`"],
       ["`parallelCopies`", "`auto` or integer 1–200. Values above 1 need `copyNode`.", "Sets a per-plan copy ceiling.", "`auto`"],
@@ -912,14 +930,14 @@
     ]},
     {group:"Helm installation", name:"Helm 3 install flags", topics:["helm"],
       intro:"These flags apply to the Helm 3 install command. Run `helm install --help` on your client to check its version and waiting behavior.", rows:[
-      ["`-n, --namespace`", "Kubernetes namespace name such as `k8ator-system`.", "Places the Helm release and controller in a dedicated namespace.", "Helm's configured namespace, otherwise the current context namespace or `default`. Specify it explicitly."],
-      ["`--create-namespace`", "Boolean flag.", "Creates the release namespace if needed. Workload namespaces must already exist.", "Off. The release namespace must exist."],
-      ["`-f, --values`", "Path to a YAML values file or URL. Repeat for overlays.", "Merges configuration in order. Later entries can replace earlier lists.", "Chart values alone. This chart requires workload namespaces."],
+      ["`-n, --namespace`", "Kubernetes namespace name such as `k8ator-system`.", "Places the Helm release and controller in a dedicated namespace. Keep applications separate.", "Helm's configured namespace, otherwise the current context namespace or `default`. Specify a dedicated namespace explicitly."],
+      ["`--create-namespace`", "Boolean flag.", "Creates the release namespace if needed. Explicitly listed app namespaces must already exist.", "Off. The release namespace must exist."],
+      ["`-f, --values`", "Path to a YAML values file or URL. Repeat for overlays.", "Merges configuration in order. Later entries can replace earlier lists.", "The chart defaults to Quickstart."],
       ["`--wait`", "Boolean flag.", "Waits for installation readiness checks. Verify actual access and inventory afterward.", "Off in Helm 3 unless another flag enables waiting."],
       ["`--timeout`", "Duration such as `5m` or `300s`.", "Bounds Helm's waits for Kubernetes operations. It does not set a migration deadline.", "`5m0s`"]
     ]},
     {group:"Helm installation", name:"Fixed Pod resources", topics:["helm", "controller", "capacity"],
-      intro:"The following fields describe the rendered Deployments in chart 0.2.0. The chart provides no values override for them. Check the admitted Pods for any namespace policy changes. Allow additional space for temporary workers and state claims.", rows:[
+      intro:"The following fields describe the rendered Deployments in chart 0.2.1-beta.1. The chart provides no values override for them. Check the admitted Pods for any namespace policy changes. Allow additional space for temporary workers and state claims.", rows:[
       ["`spec.replicas`", "Fixed integer count for each enabled Deployment.", "Runs one controller and, when enabled, one separate SMB coordinator.", "`1` per enabled component."],
       ["`nodeSelector`", "Required node label matches set by each template.", "Restricts placement. Verify your image supports the node architecture.", "Linux for the controller. Linux AMD64 for the optional coordinator."],
       ["`resources.requests.cpu`", "Fixed Kubernetes CPU quantity in the controller container. `1000m` equals one CPU.", "Reserves scheduling capacity for the controller.", "`50m` for the controller. No coordinator CPU request in the chart."],
@@ -929,7 +947,8 @@
     {group:"Dashboard", name:"Inventory filters and selection", topics:["inventory", "search", "namespace", "classFilter", "mode", "pick"],
       intro:"These are the initial settings in a fresh session. Inventory filters also limit Export JSON. They do not clear earlier selections.", rows:[
       ["Search inventory", "Text, case insensitive.", "Matches substrings in claim, namespace, PV, class, Pod, workload, driver and label data.", "Empty. Include all matches."],
-      ["Filter by namespace", "One watched namespace or All namespaces.", "Narrows the displayed claims to one namespace.", "All namespaces."],
+      ["Filter by namespace", "One listed namespace or All namespaces.", "Narrows the displayed claims to one namespace. Cluster discovery includes empty namespaces.", "All namespaces."],
+      ["Selectable only", "Checkbox in cluster inventory when migration access is available.", "Show only claims you can add to a plan. Earlier selections stay checked.", "Off."],
       ["Filter by StorageClass", "Listed class, Classless or All classes.", "Finds claims with a specific class or with no class.", "All classes."],
       ["Filter by volume mode", "Filesystem, Block or All modes.", "Separates mounted filesystems from raw devices.", "All modes."],
       ["Source selection", "Checkboxes for eligible claims. Select 1–200 in one namespace for a group plan.", "Select all takes visible eligible claims. Select workload can include claims hidden by the filters.", "None selected. Choose at least one."]
@@ -1388,7 +1407,7 @@
     reference.append(back);
     if (group==='Helm chart' || group==='Helm installation') {
       const note = document.createElement('p');
-      addCellText(note,'Defaults apply to the public 0.2.0 chart. For other packages, check `helm show values` on your chart.');
+      addCellText(note,'Defaults apply to the public 0.2.1-beta.1 chart. For other packages, check `helm show values` on your chart.');
       reference.append(note);
     }
     if (intro) {
@@ -1557,7 +1576,7 @@
   const controls = {
     signinToken:'login', callerToken:'token', token:'token',
     find:'search', liveSearch:'search', liveScope:'namespace', namespace:'namespace',
-    liveClass:'classFilter', liveMode:'mode', volumeMode:'mode', pickVisible:'pick',
+    liveClass:'classFilter', liveMode:'mode', volumeMode:'mode', pickVisible:'pick', selectableOnly:'discovery',
     destination:'binding', rawGeometry:'block', action:'snapshot', runId:'runId', copySharing:'copySharing', manualCopies:'copySharing',
     snapshotClass:'snapClass', snapshotUid:'snapUid', restoreUid:'restoreUid',
     batchClass:'target', batchPattern:'pattern', planMode:'bulk', planFilter:'bulk', editAll:'bulk',

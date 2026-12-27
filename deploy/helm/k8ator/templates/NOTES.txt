@@ -1,4 +1,44 @@
-Open a local admin session using your Kubernetes login.
-kubectl -n {{ .Release.Namespace }} port-forward --address 127.0.0.1 deploy/k8ator-controller 18082:8080
-Visit http://127.0.0.1:18082/ on the same trusted workstation.
-Stop the port forward when you finish. Never expose it on a shared network.
+{{- $mode := include "k8ator.mode" . -}}
+K8ator {{ .Chart.AppVersion }} in {{ .Release.Namespace }}
+
+{{ if eq $mode "quickstart" -}}
+Quickstart discovers current and future namespaces automatically.
+No Helm update is needed when you add an application namespace.
+The controller has broad migration permissions throughout the cluster.
+It can create and delete Pods and claims, change workloads and volumes,
+and create access grants for migration runs. K8ator treats protected
+namespaces as read-only in the application. Kubernetes RBAC grants the
+controller these permissions across namespaces, including protected ones.
+Only trusted operators should have console access. To limit migration
+permissions to named application namespaces, configure watchNamespaces.
+{{- else if eq $mode "inventory" -}}
+Read-only inventory shows namespaces, claims and StorageClasses across
+the cluster. This controller cannot start migrations or process schedules.
+{{- else -}}
+Migration access covers your selected application namespaces only.
+{{ join ", " .Values.watchNamespaces }}
+Keep the complete watchNamespaces list when upgrading this release.
+{{- end }}
+
+On a trusted workstation, use a Kubernetes account with permission to
+read the controller, list Pods and open a port forward. Run this command
+and leave it running while you use the console.
+
+  kubectl -n {{ .Release.Namespace }} port-forward --address 127.0.0.1 deploy/k8ator-controller 18082:8080
+
+Open http://127.0.0.1:18082/ in a browser on the same workstation.
+{{ if .Values.consoleUsers -}}
+Sign in with your own short-lived console token. All approved users share
+the access of this controller.
+{{- else -}}
+Anyone who can reach this local port has the controller's console access.
+{{- end }}
+Never share the port or expose it to a network. Press Ctrl+C in the
+forwarding terminal when finished. Closing it does not cancel a run.
+
+{{ if ne $mode "inventory" -}}
+Check the source and destination before approving any action. Rehearse
+with disposable data first. Use one application namespace per plan.
+{{- end }}
+Keep K8ator installed until every run, schedule and recovery is settled.
+Verify your application and backups before removing the release.

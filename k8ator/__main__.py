@@ -13,11 +13,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Lock
 from urllib.error import HTTPError
-from urllib.parse import quote, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from .cutover_api import reservation_for_pair, CutoverAdmissionError, _live_claim, _namespace_uid, _object_path, _require_adoption, admit, admit_manual_stage, admit_resume, admit_restore, admit_rollback
-from . import controller, ownership, console_auth
-from .inventory import Cluster, inventory, migration_preview, namespaces, storage_classes
+from . import controller, ownership, console_auth, discovery
+from .inventory import Cluster, cluster_inventory, inventory, migration_preview, namespaces, preview_permitted, storage_classes
 from .progress import read_runs
 from .schedule import (
     ConfigMapScheduleStore, ScheduleError, authorize_requested, cancel as cancel_schedule,
@@ -39,8 +39,9 @@ def serve_ui():
     return UI.read_bytes().replace(b'data-runtime="preview"', b'data-runtime="server"', 1)
 
 
-def snapshot(api, scope):
-    current = {"inventory": inventory(api, scope)}
+def snapshot(api, scope, access=None):
+    current = {"inventory": (cluster_inventory(api, access) if getattr(access, "discovery", None)
+                             else inventory(api, scope))}
     try:
         current["classes"] = storage_classes(api)
     except HTTPError as error:
@@ -90,7 +91,7 @@ def get_route(path, *, local, state, current, query="", api=None, scope=(), auth
                 raise ValueError("invalid journal")
         except (TypeError, ValueError):
             return HTTPStatus.CONFLICT, {"error":"The saved journal is unreadable"}, "application/json"
-        if journal.get("runId") != run_id or journal.get("namespace") != namespace:
+        if journal.get("runId") != run_id or journal.get("namespace") != namespace or not discovery.matches_operation(journal):
             return HTTPStatus.NOT_FOUND, {"error": "No group journal for that namespace and run"}, "application/json"
         if executor:
             from .progress import private_handoff_status
@@ -230,6 +231,8 @@ def post_route(path, payload, *, local, refresh, cutover=None, smb=None, authori
         return HTTPStatus.OK, body
     try:
         data = refresh()
+        if not preview_permitted(data["inventory"], payload):
+            return HTTPStatus.FORBIDDEN, {"error": "Select current migration-eligible claims and refresh inventory"}
         if data.get("classesForbidden") and (payload.get("targetClasses") or payload.get("targetStorageClass") or isinstance(nested, dict) and nested.get("kind") == "storageClass"):
             return HTTPStatus.FORBIDDEN, {"error":"Cannot verify the selected StorageClass with the inventory account"}
         plan = migration_preview(
@@ -244,9 +247,12 @@ def post_route(path, payload, *, local, refresh, cutover=None, smb=None, authori
 def make_handler(local, api, scope, state, cutover=None, smb=None, schedule=None, access=None):
     cache = {}
     lock = Lock()
+    policy = getattr(access, "discovery", None)
 
     def refresh():
-        value = snapshot(api, scope)
+        value = snapshot(api, scope, access)
+        if policy:
+            return value
         with lock:
             cache["value"] = value
             cache["expires"] = time.monotonic() + 10
@@ -271,25 +277,53 @@ def make_handler(local, api, scope, state, cutover=None, smb=None, schedule=None
                 return "Bearer " + access.token()
             return self.headers.get("Authorization", "")
 
+        def selected_uid(self):
+            values = self.headers.get_all("X-K8ator-Namespace-Uid", [])
+            return values[0] if len(values) == 1 else ""
+
         def do_GET(self):
             path = urlsplit(self.path).path
+            selected = None
+            query = urlsplit(self.path).query
             try:
                 if access is not None:
                     if not controller.local_request(self.headers):
                         return self.reply({"error": "Use the authenticated local port forward"}, 403)
                     if sessions and path == "/readyz":
-                        ready = access.check()["ready"]
+                        ready = access.probe()["ready"]
                         return self.reply({"ready":ready},200 if ready else 503)
                     if sessions and path.startswith("/api/") and not sessions.identity(self.headers):
                         return self.reply({"error":"Sign in to open the console"},401)
                     if path in ("/api/controller", "/readyz"):
-                        info = access.check()
+                        info = access.probe() if path == "/readyz" else access.check()
+                        if policy and path == "/api/controller":
+                            roster = policy.describe(policy.roster(api), info["ready"])
+                            info = {**info, **roster, "namespaces": roster["writableNamespaces"]}
                         return self.reply(info, 200 if path != "/readyz" or info["ready"] else 503)
                     if path == "/api/activity":
+                        if policy:
+                            watched = policy.workloads(api) if access.check()["ready"] else {}
+                            result = controller.activity(api, watched)
+                            for item in result["items"]:
+                                item["namespaceUid"] = watched[item["namespace"]]
+                            return self.reply(result)
                         return self.reply(controller.activity(api, scope))
-                    if path == "/api/group-status" and not controller.in_scope(path, scope, query=urlsplit(self.path).query):
-                        return self.reply({"error": "Namespace outside the controller scope"}, 403)
-                status, body, content_type = get_route(path, local=local, state=state, current=current, query=urlsplit(self.path).query, api=api, scope=scope, authorization=self.credential())
+                    if policy and path == "/api/storageclasses":
+                        try:
+                            return self.reply({"mode": "cluster", "classes": storage_classes(api)})
+                        except HTTPError as error:
+                            if error.code != 403:
+                                raise
+                            error.close()
+                            return self.reply({"error": "The inventory account cannot list StorageClasses"}, 403)
+                    if path == "/api/group-status":
+                        selected = parse_qs(query, keep_blank_values=True).get("namespace", [""])[0]
+                        if (not controller.in_scope(path, (selected,) if policy else scope, query=query)
+                                or (policy and (not access.check()["ready"] or not access.live(selected, self.selected_uid())))):
+                            return self.reply({"error": "Refresh the run and check its namespace"}, 403)
+                with discovery.operation(access, selected, self.selected_uid()):
+                    status, body, content_type = get_route(path, local=local, state=state, current=current, query=query,
+                                                          api=api, scope=scope, authorization=self.credential())
             except HTTPError as error:
                 error.close()
                 return self.send_error(HTTPStatus.BAD_GATEWAY, "Kubernetes API returned HTTP " + str(error.code))
@@ -341,43 +375,57 @@ def make_handler(local, api, scope, state, cutover=None, smb=None, schedule=None
                             return self.reply({"error":"Sign in again"},401)
                         if path == "/api/logout":
                             return self.reply({"signedOut":True})
-                    if not controller.in_scope(path, scope, payload):
+                ns = payload.get("namespace") if isinstance(payload, dict) else None
+                uid = self.selected_uid()
+                if access is not None:
+                    if not controller.in_scope(path, (ns,) if policy else scope, payload):
                         return self.reply({"error": "This operation or namespace is outside the controller scope"}, 403)
-                    if path != "/api/migration-plan" and not access.check()["ready"]:
+                    if policy:
+                        if (policy.mode != "quickstart" or path == "/api/handoff"
+                                or (path != "/api/migration-plan" and not policy.request_allowed(payload, uid))):
+                            return self.reply({"error": "Select a migration-eligible namespace and refresh inventory"}, 403)
+                    if (policy or path != "/api/migration-plan") and not access.check()["ready"]:
                         return self.reply({"error": "Controller access is incomplete. Review the inventory warning."}, 503)
-                    if path == "/api/handoff":
-                        from .handoff_queue import enqueue
-                        try:
-                            request = enqueue(_caller_kube, access.token(), payload)
-                        except (KeyError, TypeError, ValueError) as error:
-                            return self.reply({"error":str(error)},409)
-                        for item in request["items"] if request.get("queued") else ([request] if "id" in request else []):
-                            print(json.dumps({"operation":path,"actor":actor,"id":item["id"],"step":item["step"]}),flush=True)
-                        return self.reply(request)
-                    if path == "/api/group-review":
-                        from .recovery import review
-                        try:
-                            return self.reply(review(_caller_kube, access.token(), payload))
-                        except ValueError as error:
-                            return self.reply({"error":str(error)},409)
-                    if path == "/api/untracked":
-                        from .recovery import untracked
-                        ns=payload["namespace"]
-                        return self.reply({"items":untracked(api,ns,controller._records(api,ns,controller.RUN_LABEL))})
-                    if path == "/api/prepare":
-                        try:
-                            change = controller.prepare(payload, refresh(), _caller_kube, access.token())
-                        except controller.PreparationError as error:
-                            return self.reply({"error": str(error)}, 409)
-                        with lock:
-                            cache.clear()
-                        print(json.dumps({"operation": path, "actor": actor, "namespace": payload["namespace"], "action": change["action"],
-                                          "updated": len(change["updated"])}), flush=True)
-                        return self.reply(change)
-                status, body = post_route(
-                    path, payload, local=local, refresh=refresh, cutover=cutover, smb=smb,
-                    authorization=self.credential(), state=state, schedule=schedule,
-                )
+                    if policy and path != "/api/migration-plan" and not access.live(ns, uid):
+                        return self.reply({"error": discovery.CHANGED}, 409)
+                with discovery.operation(access, ns, uid):
+                    if access is not None:
+                        if path == "/api/handoff":
+                            from .handoff_queue import enqueue
+                            try:
+                                request = enqueue(_caller_kube, access.token(), payload)
+                            except (KeyError, TypeError, ValueError) as error:
+                                return self.reply({"error":str(error)},409)
+                            for item in request["items"] if request.get("queued") else ([request] if "id" in request else []):
+                                print(json.dumps({"operation":path,"actor":actor,"id":item["id"],"step":item["step"]}),flush=True)
+                            return self.reply(request)
+                        if path == "/api/group-review":
+                            from .recovery import review
+                            try:
+                                return self.reply(review(_caller_kube, access.token(), payload))
+                            except ValueError as error:
+                                return self.reply({"error":str(error)},409)
+                        if path == "/api/untracked":
+                            from .recovery import untracked
+                            ns=payload["namespace"]
+                            return self.reply({"items":untracked(api,ns,controller._records(api,ns,controller.RUN_LABEL))})
+                        if path == "/api/prepare":
+                            try:
+                                latest = refresh()
+                                if policy and latest["inventory"]["namespaceUids"].get(ns) != uid:
+                                    return self.reply({"error": discovery.CHANGED}, 409)
+                                change = controller.prepare(payload, latest, _caller_kube, access.token())
+                            except controller.PreparationError as error:
+                                return self.reply({"error": str(error)}, 409)
+                            with lock:
+                                cache.clear()
+                            print(json.dumps({"operation": path, "actor": actor, "namespace": payload["namespace"], "action": change["action"],
+                                              "updated": len(change["updated"])}), flush=True)
+                            return self.reply(change)
+                    status, body = post_route(
+                        path, payload, local=local, refresh=refresh, cutover=cutover, smb=smb,
+                        authorization=self.credential(), state=state, schedule=schedule,
+                    )
             except HTTPError as error:
                 error.close()
                 return self.send_error(HTTPStatus.BAD_GATEWAY, "Kubernetes API returned HTTP " + str(error.code))
@@ -411,6 +459,8 @@ def make_handler(local, api, scope, state, cutover=None, smb=None, schedule=None
 # under the dashboard's own ServiceAccount.
 def _caller_kube(method, path, body, token):
     """Call as the supplied principal, chosen only by the server authentication mode."""
+    if not discovery.permitted(method, path):
+        return {"code": 403, "message": "Refresh the run and check its namespace"}
     import ssl
     from urllib.request import Request, urlopen
     data = None if body is None else json.dumps(body).encode()
@@ -542,6 +592,9 @@ def _revoke_finished_grants(store, namespace, token):
     # RoleBindings are also garbage-collected through their Role owner reference.
     doomed = grants_to_revoke(records, roles.get("items") or [], bindings.get("items") or [])
     for item in sorted(doomed, key=lambda grant: grant["name"].startswith("k8ator-obs-")):
+        if discovery.operation_uid(namespace) and (item.get("namespace") != namespace
+                or not item["name"].startswith(("k8ator-del-", "k8ator-obs-"))):
+            continue
         _delete_grant(_caller_kube, token, {"kind": item["kind"], "metadata": item})
 
 
@@ -567,6 +620,8 @@ def _validated_dispatch_job(plan, spec, token):
         from .cutover_api import _check_ownership_policy
         try:
             approved = json.loads(raw)
+            if not discovery.matches_operation(approved):
+                return "The stored plan has a different namespace identity"
             _check_ownership_policy(approved)
             if approved.get("ownership"):
                 ownership.pod_access(job["spec"]["template"]["spec"], approved["ownership"])
@@ -582,7 +637,7 @@ def _reconcile_delegated(namespace, *, caller_token=None, now=None, check_owner=
     """Create the stored job with the pod identity. No user bearer token is read or saved."""
     token = caller_token or _pod_token()
     principal = identify(_caller_kube, token)
-    store = ConfigMapScheduleStore(_caller_kube, token)
+    store = ConfigMapScheduleStore(_caller_kube, token, namespace_uid=discovery.operation_uid(namespace))
 
     def read_identities(plan):
         try:
@@ -677,7 +732,7 @@ def _group_readback(payload, token, principal, allow, image, recovery_uid):
         if not isinstance(current, dict) or current.get("code") or not (current.get("data") or {}).get("journal"):
             raise FreshReadError("The warm journal is not readable")
         journal = journal_codec.decode(current["data"]["journal"])
-        if journal.get("runId") != run_id or journal.get("namespace") != namespace:
+        if journal.get("runId") != run_id or journal.get("namespace") != namespace or not discovery.matches_operation(journal):
             raise FreshReadError("The journal is for a different run")
 
         identities = verifier_members(journal)
@@ -932,6 +987,8 @@ def _group_control(payload, token, now):
     if not isinstance(current, dict) or current.get("code"):
         raise ScheduleError("The warm journal is not readable", status=404, code="missing")
     data = dict(current.get("data") or {})
+    if discovery.operation_uid(namespace) and not discovery.matches_operation(journal_codec.decode(data.get("journal", "{}"))):
+        raise ScheduleError(discovery.CHANGED, status=409, code="conflict")
     data["control"] = controller.next_control(data, namespace, run_id, action, payload.get("notBefore"), now)
     body = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": namespace, "resourceVersion": current["metadata"]["resourceVersion"], "labels": current["metadata"].get("labels") or {}}, "data": data}
     saved = _caller_kube("PUT", f"/api/v1/namespaces/{quote(namespace)}/configmaps/{quote(name)}", body, token)
@@ -1156,7 +1213,8 @@ def _schedule_cutover(payload, token, principal, allow, image, store, cutover):
     if not isinstance(request, dict):
         raise ScheduleError("A scheduled cutover needs the cutover request object")
     plan = validate_schedule(payload)["plan"]
-    if os.getenv("K8ATOR_RECONCILE") != "1" or plan["namespace"] not in os.getenv("K8ATOR_SCHEDULE_NAMESPACE", "").split(","):
+    uid = discovery.operation_uid(plan["namespace"])
+    if os.getenv("K8ATOR_RECONCILE") != "1" or (not uid and plan["namespace"] not in os.getenv("K8ATOR_SCHEDULE_NAMESPACE", "").split(",")):
         raise ScheduleError("The dashboard has no active scheduler for this namespace", status=409, code="scheduler-disabled")
     authorize_requested(principal, plan, allow)
     job = fixed_dispatch_job(plan, image)
@@ -1199,6 +1257,8 @@ def _schedule_cutover(payload, token, principal, allow, image, store, cutover):
             "jobName": job["metadata"]["name"],
             "planDigest": plan_digest(plan),
         }
+        if uid:
+            delegation["namespaceUid"] = uid
         return HTTPStatus.OK, {"stored": True, "fired": False, "schedule": create_schedule(store, payload, principal, allow, None, delegation)}
     except Exception:
         record_name = schedule_name(plan["namespace"], plan["runId"])
@@ -1209,7 +1269,42 @@ def _schedule_cutover(payload, token, principal, allow, image, store, cutover):
         raise
 
 
+def _background_namespaces(access, api, configured):
+    """Use one observation for a pass. Every subsequent write rechecks identity."""
+    if access is not None:
+        if not access.check()["ready"]:
+            return {}
+        if access.discovery:
+            return access.discovery.workloads(api, background=True)
+    return dict.fromkeys(configured)
+
+
+def _pool_pass(access, api):
+    watched = _background_namespaces(access, api, ())
+
+    def publish(path, update):
+        ns = discovery.namespace_path(path)
+        if ns not in watched:
+            raise ValueError("Copy grant outside observed workloads")
+        with discovery.operation(access, ns, watched[ns]):
+            return _caller_kube("PATCH", path, update, _pod_token())
+
+    return watched, publish
+
+
+def _reconcile_namespace(access, api, namespace, uid, resume_reader):
+    if access is not None and access.discovery and not access.live(namespace, uid):
+        return
+    with discovery.operation(access, namespace, uid):
+        _reconcile_delegated(namespace)
+        if access is not None and os.environ.get("K8ATOR_POD_PREFLIGHT") == "1":
+            from . import fs_recovery
+            fs_recovery.reconcile(api, namespace, resume_reader)
+
+
 def serve(args):
+    if "K8ATOR_DISCOVERY" in os.environ and (args.local or os.getenv("K8ATOR_CONTROLLER") != "scoped"):
+        raise ValueError("Discovery requires the scoped in-cluster controller")
     api = None if args.local else Cluster()
     scope = [] if args.local else namespaces()
     image = os.getenv("K8ATOR_CUTOVER_IMAGE", "")
@@ -1219,7 +1314,7 @@ def serve(args):
         if args.local or not image or api.proxied:
             raise ValueError("The controller requires an in-cluster Kubernetes identity and worker image")
         access = controller.Access(scope, mode, os.environ["K8ATOR_EXECUTOR"], _caller_kube, _pod_token)
-        info = access.check()
+        info = access.probe()
         print(json.dumps(info), flush=True)
     cutover = None
     if image and api is not None:
@@ -1270,7 +1365,8 @@ def serve(args):
                 }, token)
                 return bool(((review or {}).get("status") or {}).get("allowed"))
 
-            store = ConfigMapScheduleStore(_caller_kube, token)
+            operation_ns = payload.get("namespace") if isinstance(payload, dict) else None
+            store = ConfigMapScheduleStore(_caller_kube, token, namespace_uid=discovery.operation_uid(operation_ns))
             if path == "/api/group-readback":
                 return _group_readback(payload, token, principal, allow, image, recovery_uid)
             if path == "/api/group-control":
@@ -1287,9 +1383,10 @@ def serve(args):
             if not isinstance(namespace, str) or not namespace or "/" in namespace:
                 raise ScheduleError("namespace is required")
             return HTTPStatus.OK, {"results": _reconcile_delegated(namespace, caller_token=token, now=now, check_owner=allow)}
-    if os.environ.get("K8ATOR_RECONCILE") == "1" and os.environ.get("K8ATOR_SCHEDULE_NAMESPACE") and not args.local:
+    dynamic = access is not None and access.discovery and access.discovery.mode == "quickstart"
+    if os.getenv("K8ATOR_RECONCILE") == "1" and (dynamic or os.getenv("K8ATOR_SCHEDULE_NAMESPACE")) and not args.local:
         import threading
-        delegated_namespaces = os.environ["K8ATOR_SCHEDULE_NAMESPACE"].split(",")
+        delegated_namespaces = [] if dynamic else os.environ["K8ATOR_SCHEDULE_NAMESPACE"].split(",")
         if access is not None and set(delegated_namespaces) != set(scope):
             raise ValueError("The scheduler must use the configured controller namespaces")
 
@@ -1298,15 +1395,15 @@ def serve(args):
 
         def loop():
             while True:
-                for ns in delegated_namespaces:
-                    try:
-                        if access is None or access.check()["ready"]:
-                            _reconcile_delegated(ns)
-                            if access is not None and os.environ.get("K8ATOR_POD_PREFLIGHT") == "1":
-                                from . import fs_recovery
-                                fs_recovery.reconcile(api, ns, resume_reader)
-                    except Exception as error:
-                        print(f"Schedule reconcile failed in {ns} ({type(error).__name__})", flush=True)
+                try:
+                    watched = _background_namespaces(access, api, delegated_namespaces)
+                    for ns, uid in watched.items():
+                        try:
+                            _reconcile_namespace(access, api, ns, uid, resume_reader)
+                        except Exception as error:
+                            print(f"Schedule reconcile failed in {ns} ({type(error).__name__})", flush=True)
+                except Exception as error:
+                    print(f"Schedule discovery deferred ({type(error).__name__})", flush=True)
                 time.sleep(2)
 
         if access is not None:
@@ -1323,7 +1420,8 @@ def serve(args):
                 private = (f"/api/v1/namespaces/{ns}/configmaps/{handoff_queue.NAME}",
                            lambda path: api.get(path, accept="application/json;as=PartialObjectMetadata;g=meta.k8s.io;v=v1,application/json;q=0.9"))
             threading.Thread(target=copy_pool.run, name="k8ator-copy-pool", daemon=True,
-                             args=(scope, api.metadata, publish, copy_pool.pool_id(), budget, private)).start()
+                             args=(scope, api.metadata, publish, copy_pool.pool_id(), budget, private),
+                             kwargs={"discover": (lambda: _pool_pass(access, api)) if dynamic else None}).start()
         threading.Thread(target=loop, name="k8ator-schedule", daemon=True).start()
     server = ThreadingHTTPServer(("127.0.0.1", args.port), make_handler(args.local, api, scope, args.state, cutover, smb, schedule, access))
     print(f"k8ator listening on http://127.0.0.1:{server.server_port}", flush=True)

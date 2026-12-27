@@ -9,7 +9,8 @@ fi
 mkdir "$2"
 trivy image --download-db-only
 trivy version >"$2/scanner.txt"
-for item in k8ator{,-smb}-0.2.0-{amd64,arm64} k8ator-coordinator-0.2.0-amd64; do
+version=0.2.1-beta.1
+for item in k8ator{,-smb}-"$version"-{amd64,arm64} k8ator-coordinator-"$version"-amd64; do
     trivy image --skip-db-update --scanners vuln,secret --list-all-pkgs --format json \
         --timeout 10m --input "$1/$item.tar.gz" --output "$2/$item.json"
     python3 - "$2/$item.json" "$item" <<'PY'

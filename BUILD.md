@@ -1,8 +1,8 @@
-# Building the Linux images
+# Building K8ator 0.2.1-beta.1 for local testing
 
-These steps are for contributors rebuilding images. To try K8ator, follow the [first Helm installation](README.md#install-020) using the published chart and images. Building locally does not reproduce the signed release verification.
+These contributor steps produce local candidate archives. The [installation guide](README.md) explains the chart. A local build does not publish a tag, push images or carry the signed verification of an earlier release.
 
-Start from a clean v0.2.0 checkout on Linux AMD64 with Bash, Git, Python
+Start from a clean checkout of the reviewed candidate commit on Linux AMD64 with Bash, Git, Python
 3.11+, curl, GNU coreutils, gzip, Podman 5, Skopeo and Trivy. Enable AArch64
 binfmt emulation before building ARM64. Run all steps under the same
 account on an isolated builder. No cluster access is needed.
@@ -11,7 +11,9 @@ account on an isolated builder. No cluster access is needed.
 
 ```bash
 set -euo pipefail
-revision=$(git rev-parse 'v0.2.0^{commit}')
+test -z "$(git status --porcelain)"
+revision=$(git rev-parse 'HEAD^{commit}')
+git show HEAD:deploy/helm/k8ator/Chart.yaml | grep -Fx 'version: 0.2.1-beta.1'
 work=$(mktemp -d)
 echo "$work"
 mkdir "$work/source"
@@ -22,8 +24,8 @@ for arch in amd64 arm64; do
 done
 ```
 
-The script checks the signed Wolfi index snapshots attached to the GitHub
-release against deploy/build/index.lock. APK verifies their signatures
+The script reuses the signed Wolfi index snapshots attached to the
+v0.2.0 release. It checks them against deploy/build/index.lock. APK verifies their signatures
 during installation. Packages come from Wolfi, SQLite from sqlite.org
 and Python wheels from PyPI. Preserve the input directories and pinned
 builder images to repeat builds if upstream files become unavailable.
@@ -45,8 +47,24 @@ deploy/build/scan.sh ../images ../reports
 ```
 
 The output contains compressed Docker archives and SPDX 2.3 inventories
-for core and SMB on both platforms and the AMD64 coordinator. The tags
-match the public GHCR names. Import the correct architecture on each node.
+for core and SMB on both platforms and the AMD64 coordinator. Each archive
+uses the image name under `ghcr.io/wagz123/` with tag `0.2.1-beta.1`.
+Import the correct architecture on each node. For an isolated AMD64 Kind
+cluster, set `CLUSTER` to the exact disposable cluster name and verify its
+nodes before loading the local images. Use the same provider and account
+that created the cluster.
+
+```bash
+kind get nodes --name "${CLUSTER:?Set the disposable Kind cluster name}"
+for name in k8ator k8ator-smb k8ator-coordinator; do
+    gzip -dc "../images/$name-0.2.1-beta.1-amd64.tar.gz" > "../images/$name.tar"
+    kind load image-archive "../images/$name.tar" --name "$CLUSTER"
+done
+```
+
+Check each node for the imported names and tags. For offline tests use
+the local chart archive and `--set image.pullPolicy=Never` to prevent a
+registry fallback. A missing image must be loaded on the affected node.
 Build tools and inventory timestamps can affect output hashes.
 
 Scanning needs network access to refresh the Trivy database. It checks
@@ -64,7 +82,9 @@ the source revision, platform and sanitized error output.
 
 Use GNU tar, gzip and Helm 3 or 4 from the same clean source tree.
 `deploy/build/chart.sh ../chart` validates the chart and creates
-`../chart/k8ator-0.2.0.tgz` with normalized timestamps and ownership.
+`../chart/k8ator-0.2.1-beta.1.tgz` with normalized timestamps and ownership.
+Check both the default install and the explicit namespace configuration
+before using the package. Keep candidate checksums separate from v0.2.0.
 Run the [unit tests](tests/README.md) on an unprivileged Linux account.
 Use `go test cmd/k8ator-scan/main.go cmd/k8ator-scan/main_test.go` for
 the scanner.

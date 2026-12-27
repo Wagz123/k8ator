@@ -2,18 +2,47 @@
 const managed=document.body.dataset.controller==='true';
 let controllerState=null, storageFilter='', activity=[], activityWarning='';
 let refreshSequence=0, historyLoaded=false;
+// In cluster discovery the namespace filter includes read-only PVCs. Keep that
+// list separate from the namespaces we can query for jobs or change storage in.
+let discoveryMode='', inventoryNamespaces=[], selectableOnly=false;
+let namespaceUids=new Map();
+const browseOnly=()=>!!discoveryMode&&!watched.length;
+function migrationAccess(){
+ if(discoveryMode==='inventory')return 'Inventory only';
+ if(discoveryMode==='quickstart')return watched.length?'Quickstart':'No enabled namespaces';
+ return 'Controller ready';
+}
+function accessInstructions(){
+ if(inventoryError)return 'Restore the inventory connection and refresh before continuing.';
+ return discoveryMode==='inventory'
+   ?'This installation lists PVCs only. Ask the installer to enable migration for the app in Helm.'
+   :'Quickstart includes new app namespaces automatically. Refresh Inventory to see the latest claims and access.';
+}
 function controllerSummary(){
  if(!managed)return '';
  const state=controllerState;
- const status=!state?'Checking controller':!state.ready?'Permissions incomplete':state.mode==='lab'?'Cluster admin · Lab only':'Controller ready';
+ const status=!state?'Checking controller':!state.ready?'Permissions incomplete':state.mode==='lab'?'Cluster admin · Lab only':migrationAccess();
  const alert=!state?.ready||state.mode==='lab';
+ const scope=discoveryMode?'Migration access · '+watched.length+' app namespace'+(watched.length===1?'':'s'):state?.namespaces?.join(', ')||'Checking namespace access';
  return `<details class="controllerInfo${alert?' needsAttention':''}"><summary><i></i>${status}</summary>
-   <div><strong>k8ator-controller</strong> · ${esc(state?.namespaces?.join(', ')||'Checking namespace access')}
-   <p>${loginNamespace?'Signed in as '+esc(consoleUser)+'. ':''}The controller runs migrations using its own Kubernetes account. Close the local connection when you finish.</p>
+   <div><strong>k8ator-controller</strong> · ${esc(scope)}
+   ${discoveryMode==='quickstart'?'<p>Only trusted cluster administrators should open the port forward. The controller can change storage across eligible app namespaces.</p>':''}
+   <p>${loginNamespace?'Signed in as '+esc(consoleUser)+'. ':''}${discoveryMode?accessInstructions():'The controller runs migrations using its own Kubernetes account.'} Close the local connection when you finish.</p>
    ${state?.fileOwnerNamespaces?.length?`<p>Mixed file ownership enabled in ${esc(state.fileOwnerNamespaces.join(', '))}. File workers in these namespaces can read restricted files and set ownership on the destination.</p>`:''}
    ${state?.problems?.map(x=>`<div>${esc(x)}</div>`).join('')||''}</div></details>`;
 }
 function inventorySummary(){
+ if(discoveryMode){
+  const readOnly=inventoryRows.filter(c=>c.readOnly).length;
+  const selectable=inventoryRows.filter(c=>!gatedClaim(c)).length;
+  const review=inventoryRows.length-readOnly-selectable;
+  return `<div class="inventoryStats">
+    <div data-guide="claims"><b>${inventoryRows.length}</b> PVCs in cluster</div>
+    <div data-guide="pick"><b>${selectable}</b> Selectable</div>
+    <div data-guide="discovery"><b>${readOnly}</b> Read-only</div>
+    <div class="${review?'needsAttention':''}" data-guide="status"><b>${review}</b> Need review</div>
+    ${controllerSummary()}</div>`;
+ }
  const classes=new Set(inventoryRows.map(row=>row.sc).filter(Boolean));
  const count=inventoryRows.length;
  const unbound=inventoryRows.filter(c=>gatedClaim(c)||c.phase!=='Bound').length;
@@ -36,6 +65,8 @@ function runLogin(){
  return managed?'':'<label class="field">Kubernetes bearer token<input id="callerToken" type="password" autocomplete="off"></label>';
 }
 function historyEntries(){
+ if(browseOnly())return `<div class="heading"><h1>Run history</h1><button id="refreshHistory">Refresh</button></div>
+   <div class="card empty"><h2 data-guide="discovery">No migration access</h2><p>${accessInstructions()}</p><button class="primary" data-view="inventory">Open inventory</button></div>`;
  const table=activity.map(row=>{
   const planned=row.stage==='Scheduled';
   const failed=/failed|missed|expired|NeedsReview/i.test(row.stage);
@@ -202,19 +233,23 @@ document.addEventListener('click',async event=>{
 });
 async function refreshHistory(){
  const request=++refreshSequence;
+ if(browseOnly()){if(view==='history')liveHistory();return}
  try{
   const data=await getJSON('/api/activity');
-  if(privateEnabled){
+   if(privateEnabled&&!discoveryMode){
    try{data.private=(await Promise.all(watched.map(namespace=>postJSON('/api/handoff',{namespace})))).flatMap(x=>x.items)}
    catch{data.privateError='Private executor requests are unavailable. Refresh to check their status.'}
   }
   if(request!==refreshSequence)return;
   historyLoaded=true;
-  const note=data.unreadable?'Some migration records could not be read.':'';
+  // A namespace name can be reused. Never attach actions from a new
+  // namespace to a row opened under the previous namespace identity.
+  const current=discoveryMode?data.items.filter(row=>namespaceUids.has(row.namespace)&&namespaceUids.get(row.namespace)===row.namespaceUid):data.items;
+  const note=current.length!==data.items.length?'Namespace access changed. Refresh Inventory before opening other runs.':data.unreadable?'Some migration records could not be read.':'';
   const signature=JSON.stringify(data);
   const changed=signature!==runSignature||activityWarning!==note;
   handoffs=data.private||[];privateWarning=data.privateError||'';
-  activity=data.items;activityWarning=note;runSignature=signature;
+  activity=current;activityWarning=note;runSignature=signature;
   if(view==='history'&&changed)liveHistory();
  }catch(e){
   if(request!==refreshSequence)return;
@@ -267,7 +302,7 @@ let cutoverProof=null, blockGeometry='exact', manualReservation=null, manualRequ
 let groupNamespace='', groupRun='', groupExecutor='', groupLookup=0, groupProblem='', groupStatusView=null;
 const parentQuiesce=new Map();
 const warmDestinations=new Map();
-const gatedClaim=c=>!!c.risk;
+const gatedClaim=c=>!!(c.readOnly||c.risk);
 const keyValue=(key,value)=>'<dt>'+esc(key)+'</dt><dd>'+esc(value||'—')+'</dd>';
 async function getJSON(path){
  const response=await consoleFetch(path,{cache:'no-store'});
@@ -276,6 +311,7 @@ async function getJSON(path){
 }
 async function postJSON(path,body,token){
  const headers={'Content-Type':'application/json','Accept':'application/json'};
+ if(discoveryMode&&body?.namespace)headers['X-K8ator-Namespace-Uid']=namespaceIdentity(body.namespace);
  if(managed)headers['X-K8ator-Request']='console';
  else if(token)headers.Authorization='Bearer '+token;
  const response=await consoleFetch(path,{method:'POST',cache:'no-store',headers,body:JSON.stringify(body)});
@@ -285,19 +321,32 @@ async function postJSON(path,body,token){
  return payload;
 }
 function filteredClaims(){
- return inventoryRows.filter(c=>(!storageFilter||(c.sc||'__manual')===storageFilter)&&(namespace==='All namespaces'||namespace===c.ns)&&
+ return inventoryRows.filter(c=>(!selectableOnly||!gatedClaim(c))&&(!storageFilter||(c.sc||'__manual')===storageFilter)&&(namespace==='All namespaces'||namespace===c.ns)&&
   (volumeMode==='All modes'||c.mode===volumeMode)&&
-  [c.name,c.ns,c.pv,c.sc,...c.pods.flat(),c.driver,...(c.labels||[]).flat()].join(' ').toLowerCase().includes(search.toLowerCase()));
+  [c.name,c.ns,c.pv,c.sc,...(c.pods||[]).flat(),c.driver,...(c.labels||[]).flat()].join(' ').toLowerCase().includes(search.toLowerCase()));
 }
 function workloadClaims(ns,owner){
  return inventoryRows.filter(c=>c.ns===ns&&!gatedClaim(c)&&(c.pods||[]).some(pod=>pod[1]===owner));
 }
 function claimOwners(c){
+ if(c.readOnly)return ['Read-only PVCs'];
  const owners=[...new Set((c.pods||[]).map(p=>p[1]).filter(Boolean))];
  return owners.length?owners:['Unmounted'];
 }
+function emptyInventory(){
+ if(!discoveryMode)return 'No matching PVCs.';
+ const all=namespace==='All namespaces';
+ if(!inventoryRows.some(c=>all||c.ns===namespace))
+   return all?'No PVCs found in this cluster. Refresh after creating a claim.':'No PVCs in this namespace. Refresh after creating a claim.';
+ return selectableOnly?'No selectable PVCs match. Clear Selectable only to inspect read-only claims.':'No matching PVCs. Clear the search or change the filters.';
+}
 function liveRows(){
  const items=filteredClaims();
+ const selectable=items.filter(c=>!gatedClaim(c));
+ if(discoveryMode&&!items.some(c=>c.uid===selectedUID)){
+   selectedUID=selectable[0]?.uid||items[0]?.uid||'';
+   inspector();
+ }
  const groups=new Map();
  for(const claim of items){
   for(const owner of claimOwners(claim)){
@@ -308,15 +357,30 @@ function liveRows(){
  }
  const rows=Array.from(groups.values(),({owner,claims:groupItems})=>{
   const sample=groupItems[0];
-  const choose=owner==='Unmounted'?'':'<button type="button" data-workload="'+esc(owner)+'" data-workload-ns="'+esc(sample.ns)+'">Select workload</button>';
+  const choose=owner==='Unmounted'||sample.readOnly||!groupItems.some(c=>!gatedClaim(c))?'':'<button type="button" data-workload="'+esc(owner)+'" data-workload-ns="'+esc(sample.ns)+'">Select workload</button>';
   return '<tr class="group"><td></td><td colspan="5"><span class="groupTitle">' +esc(owner)+'</span><span class="groupMeta">'+esc(sample.ns)+'</span> '+choose+'</td></tr>'+
-   groupItems.map(c=>{const gate=gatedClaim(c);return '<tr class="'+(c.uid===selectedUID?'current':'')+'"><td class="checkcell"><input type="checkbox" data-pick="'+esc(c.uid)+'" aria-label="Select '+esc(c.ns+'/'+c.name)+'" '+(picked.has(c.uid)?'checked':'')+' '+(gate?'disabled':'')+'></td><td><button class="claim-name" data-uid="'+esc(c.uid)+'">'+esc(c.name)+'</button><div class="meta">'+esc(c.pvClassPresent===false||!c.sc?'Classless':c.sc)+'</div></td><td>'+esc(c.ns)+'</td><td>'+esc(c.mode)+'<div class="meta">'+esc(c.access)+'</div></td><td>'+esc(c.capacity||'—')+'</td><td>'+(gate?'<span class="pill warn">Review</span> '+esc(c.risk||c.mode+' is not a grouped filesystem move'):esc(c.phase))+(c.warning?' · '+esc(c.warning):'')+'</td></tr>'}).join('');
+   groupItems.map(c=>{
+    const status=c.readOnly?'<span class="pill">Read-only</span> '+esc(c.phase||''):
+      gatedClaim(c)?'<span class="pill warn">Review</span> '+esc(c.risk):esc(c.phase);
+    return `<tr class="${c.uid===selectedUID?'current':''}">
+      <td class="checkcell"><input type="checkbox" data-pick="${esc(c.uid)}" aria-label="Select ${esc(c.ns+'/'+c.name)}" ${picked.has(c.uid)?'checked':''} ${gatedClaim(c)?'disabled':''}></td>
+      <td><button class="claim-name" data-uid="${esc(c.uid)}">${esc(c.name)}</button><div class="meta">${esc(c.pvClassPresent===false||!c.sc?'Classless':c.sc)}</div></td>
+      <td>${esc(c.ns)}</td><td>${esc(c.mode||'—')}<div class="meta">${esc(c.access||'')}</div></td>
+      <td>${esc(c.capacity||'—')}</td><td>${status}${c.warning?' · '+esc(c.warning):''}</td>
+    </tr>`;
+   }).join('');
  }).join('');
- const selectable=items.filter(c=>!gatedClaim(c));
  const count=selectable.filter(c=>picked.has(c.uid)).length;
- el('liveRows').innerHTML='<div class="inventoryActions"><label><input type="checkbox" id="pickVisible" '+(count&&count===selectable.length?'checked':'')+' '+(!selectable.length?'disabled':'')+'> Select all '+selectable.length+' matching PVCs</label><div class="inlineActions">'+(picked.size?'<button class="clearSelection" id="clearPicks">Clear selection</button>':'')+'<button class="primary" id="viewSelected" '+(!picked.size?'disabled':'')+'>Plan migration ('+picked.size+')</button></div></div><div class="tablewrap"><table><thead><tr><th></th><th>PVC / class</th><th>Namespace</th><th>Mode</th><th>Capacity</th><th>Status</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
- (!items.length?'<p class="empty">'+(clusterMode==='local'?'Local mode shows worker passes under Run history.':inventoryError?'Inventory unavailable.':invReady?'No matching PVCs.':'Loading…')+'</p>':'');
- el('pickVisible').indeterminate=count>0&&count<selectable.length;
+ const mixed=discoveryMode&&new Set(selectable.map(c=>c.ns)).size>1;
+ const scopeLabel=mixed?'Choose a namespace to select all':selectable.length||!discoveryMode?'Select all '+selectable.length+' matching PVCs':'No selectable PVCs in this view';
+ const hidden=picked.size-count;
+ const actions=`<div class="inventoryActions"><label><input type="checkbox" id="pickVisible" ${count&&count===selectable.length?'checked':''} ${!selectable.length||mixed?'disabled':''}> ${scopeLabel}</label>
+   <div class="inlineActions">${discoveryMode&&hidden>0?'<span class="meta">'+hidden+' selected outside this filter</span>':''}
+   ${picked.size?'<button class="clearSelection" id="clearPicks">Clear selection</button>':''}
+   <button class="primary" id="viewSelected" ${!picked.size?'disabled':''}>Plan migration (${picked.size})</button></div></div>`;
+ el('liveRows').innerHTML=(browseOnly()?'':actions)+'<div class="tablewrap"><table><thead><tr><th></th><th>PVC / class</th><th>Namespace</th><th>Mode</th><th>Capacity</th><th>Status</th></tr></thead><tbody>'+rows+'</tbody></table></div>'+
+  (!items.length?'<p class="empty">'+(clusterMode==='local'?'Local mode shows worker passes under Run history.':inventoryError?'Inventory unavailable.':invReady?emptyInventory():'Loading…')+'</p>':'');
+ if(el('pickVisible'))el('pickVisible').indeterminate=count>0&&count<selectable.length;
 }
 function controllerReadiness(parent){
  const retry={requested:' · Requested one retry for a failed volume mount',draining:' · Waiting for the disk to detach',restarted:' · Restarted after the disk detached',unconfirmed:' · Mount retry unconfirmed. Check Pod events.'}[parent.mountRetry]||'';
@@ -432,7 +496,20 @@ document.addEventListener('submit',async event=>{
 });
 function inspector(){
  const c=inventoryRows.find(row=>row.uid===selectedUID);
- if(!c){el('liveDetails').innerHTML='<div class="pad" data-guide="inspector">Select a claim to inspect its binding and consumers.</div>';return}
+ if(!c){el('liveDetails').innerHTML='<div class="pad" data-guide="inspector">'+(discoveryMode?'Open a claim name to check its storage and migration access.':'Select a claim to inspect its binding and consumers.')+'</div>';return}
+ // A discovery-only row deliberately omits workload and driver evidence.
+ // Do not infer an empty disk, an unmounted volume or an available destination.
+ if(c.readOnly){
+  const reason=c.readOnlyReason||c.risk||'Migration access is disabled';
+  const protectedArea=/protected namespace/i.test(reason);
+  const fields=[['Namespace',c.ns],['Status',c.phase],['StorageClass',c.sc||'Classless'],['Volume mode',[c.mode,c.access].filter(Boolean).join(' · ')],['Capacity',c.capacity]];
+  el('liveDetails').innerHTML=`<div class="detailHead"><strong>Claim inspector</strong><h2 data-guide="discovery">${esc(c.name)}</h2></div>
+   <div class="detailBody"><h3 data-guide="discovery">Read-only</h3><p>${esc(reason)}</p>
+   <p>${protectedArea?'This namespace is protected to keep cluster services and the migration controller safe. Choose an application namespace.':accessInstructions()}</p>
+   <dl class="details">${fields.map(pair=>keyValue(...pair)).join('')}</dl>
+   <p class="meta">App and disk details are unavailable here. A Pod may still be using this claim.</p></div>`;
+  return;
+ }
  const className=c.classDisplay||(c.pvClassPresent===false?'no class':(c.sc||'—'));
  const source=c.volumeSource||{type:'unknown'};
  const sourceText=source.type+(source.fsType?' · '+source.fsType:'')+(source.driver?' · '+source.driver:'')+(source.path?' · '+source.path:'')+(source.server?' · '+source.server:'');
@@ -457,16 +534,73 @@ function inspector(){
  if(source.type==='nfs')details.push(['Writer exclusion','Kubernetes lists pod consumers. External NFS writers require a separate storage check.']);
  el('liveDetails').innerHTML='<div class="detailHead"><strong>Claim inspector</strong><h2>'+esc(c.name)+'</h2></div><div class="detailBody"><dl class="details">'+details.map(pair=>keyValue(...pair)).join('')+'</dl><div class="section"><h3>Consumers ('+c.pods.length+')</h3>'+pods.join('')+'</div>'+storageBindingPanel(c)+snapshotPanel(c)+'<details class="section"><summary>Labels and annotation keys</summary>'+[...c.labels,...c.annotations].map(([k,v])=>'<p><code>'+esc(k)+'</code> '+esc(v)+'</p>').join('')+'</details></div>';
 }
+function inventoryIntro(){
+ if(clusterMode==='local')return 'Local staging workspace';
+ if(discoveryMode)return browseOnly()?accessInstructions():'Choose a PVC or select an app’s storage in one namespace. Pick a destination in Plan migration, preview the move and confirm only when it is safe to copy.';
+ return watched.length?'Find your app below. Open a storage name to see who uses it. Check its box or choose Select workload, then Plan migration.':'Kubernetes inventory';
+}
+function discoveryGuide(){
+ if(!discoveryMode)return '';
+ return `<details class="guideIntro"><summary data-guide="discovery">Why are some claims read-only?</summary>
+   <p>Inventory shows namespaces across the cluster. Open a claim name to see its access. Protected namespaces stay read-only to keep cluster services safe.</p>
+   <p>Quickstart includes current and future app namespaces automatically. Choose Refresh to load new claims. Only trusted cluster administrators should open the port forward.</p>
+   <p>Run <code>kubectl get pvc -A</code>. Find the claim under NAME and read NAMESPACE on that row. To restrict access, list the approved namespaces in Helm’s <code>watchNamespaces</code>. With an empty list, <code>quickstart=false</code> gives inventory only.</p></details>`;
+}
 function liveInventory(){
- el('inventory').innerHTML='<div class="heading"><div><h1>Storage inventory</h1><p class="sub">'+(clusterMode==='local'?'Local staging workspace':watched.length?'Find your app below. Open a storage name to see who uses it. Check its box or choose Select workload, then Plan migration.':'Kubernetes inventory')+'</p></div><div class="actionlist"><button id="reloadInventory">Refresh</button><button id="exportLive">Export JSON</button></div></div>'+
+ el('inventory').innerHTML='<div class="heading"><div><h1>Storage inventory</h1><p class="sub">'+inventoryIntro()+'</p></div><div class="actionlist"><button id="reloadInventory">Refresh</button><button id="exportLive">Export JSON</button></div></div>'+
  inventorySummary()+
- (clusterMode==='cluster'?'<details class="guideIntro"><summary>New here? How to move an app</summary><p>Each PVC is a named storage request. The app keeps that name after the move. Have a tested backup, the exact destination class from your storage administrator and a time when the app can stop.</p><p>Choose the app’s storage here. In Migration plan, set where to copy it and who stops the app. Review every destination before starting. Finish and verify the move in Run history.</p><p>Use any question mark for instructions. The top one opens the glossary and supported storage list.</p></details>':'')+
+ discoveryGuide()+(clusterMode==='cluster'&&!browseOnly()?'<details class="guideIntro"><summary>New here? How to move an app</summary><p>Each PVC is a named storage request. The app keeps that name after the move. Have a tested backup, the exact destination class from your storage administrator and a time when the app can stop.</p><p>Choose the app’s storage here. In Migration plan, set where to copy it and who stops the app. Review every destination before starting. Finish and verify the move in Run history.</p><p>Use any question mark for instructions. The top one opens the glossary and supported storage list.</p></details>':'')+
  (selectionWarning?'<p class="note" role="alert">'+esc(selectionWarning)+'</p>':'')+
  (inventoryError?'<p class="note" role="alert">'+esc(inventoryError)+'</p>':'')+
- '<div class="layout"><article class="card"><div class="panelhead"><h2>Persistent volume claims</h2></div><div class="tools"><input type="search" id="liveSearch" value="'+esc(search)+'" placeholder="Search PVC, PV, label or workload" aria-label="Search inventory"><select id="liveScope" aria-label="Filter by namespace">'+['All namespaces',...watched].map(n=>'<option'+chosen(n,namespace)+'>'+esc(n)+'</option>').join('')+'</select>'+storageSelector()+'<select id="liveMode" aria-label="Filter by volume mode">'+['All modes','Filesystem','Block'].map(n=>'<option'+chosen(n,volumeMode)+'>'+esc(n)+'</option>').join('')+'</select></div><div id="liveRows"></div></article><aside class="card" id="liveDetails"></aside></div>';
+ '<div class="layout"><article class="card"><div class="panelhead"><h2>Persistent volume claims</h2>'+(discoveryMode&&!browseOnly()?'<label class="meta"><input type="checkbox" id="selectableOnly" '+(selectableOnly?'checked':'')+'> Selectable only</label>':'')+'</div><div class="tools"><input type="search" id="liveSearch" value="'+esc(search)+'" placeholder="'+(browseOnly()?'Search PVC, namespace or class':'Search PVC, PV, label or workload')+'" aria-label="Search inventory"><select id="liveScope" aria-label="Filter by namespace">'+['All namespaces',...inventoryNamespaces].map(n=>'<option'+chosen(n,namespace)+'>'+esc(n)+'</option>').join('')+'</select>'+storageSelector()+'<select id="liveMode" aria-label="Filter by volume mode">'+['All modes','Filesystem','Block'].map(n=>'<option'+chosen(n,volumeMode)+'>'+esc(n)+'</option>').join('')+'</select></div><div id="liveRows"></div></article><aside class="card" id="liveDetails"></aside></div>';
  liveRows();inspector();
 }
 let inventoryRequest=0, selectionWarning='';
+function namespaceIdentity(ns){
+ const uid=namespaceUids.get(ns);
+ if(!uid)throw Error('This namespace is read-only. Refresh inventory and check migration access.');
+ return uid;
+}
+function inventorySnapshot(data){
+ const mode=managed&&data.mode==='cluster'?data.discoveryMode||'':'';
+ const names=data.namespaces||[];
+ if(!mode)return {mode,names,allowed:names,claims:data.claims,uids:new Map()};
+ // Use the current inventory response for grants. A controller status read may
+ // predate a namespace re-creation. Missing or unknown scope means browse only.
+ const uids=new Map();
+ if(mode==='quickstart')for(const ns of data.writableNamespaces||[]){
+   const uid=data.namespaceUids?.[ns];
+   if(typeof uid==='string'&&uid)uids.set(ns,uid);
+ }
+ const claims=data.claims.map(c=>{
+   if(uids.has(c.ns)&&!c.readOnly&&c.namespaceUid===uids.get(c.ns))return c;
+   const reason=c.readOnlyReason||c.risk||'Migration access is disabled';
+   return {...c,readOnly:true,readOnlyReason:reason,risk:reason};
+ });
+ return {mode,names,allowed:[...uids.keys()],claims,uids};
+}
+function setInventoryScope(snapshot){
+ const previous=namespaceUids;
+ namespaceUids=snapshot.uids||new Map();
+ const changed=ns=>previous.get(ns)!==namespaceUids.get(ns);
+ if(discoveryMode!==snapshot.mode||watched.join()!==snapshot.allowed.join()||watched.some(changed)){
+  // Discard actions and pending history responses from the previous scope.
+  refreshSequence++;
+  historyLoaded=false;activity=[];handoffs=[];
+  runSignature=activityWarning=privateWarning='';
+  if(groupNamespace&&changed(groupNamespace)){
+    groupLookup++;groupStatusView=null;groupRun='';awaitingRun=false;
+    groupProblem='Namespace identity or access changed. Check the namespace and original run ID again.';
+  }
+ }
+ discoveryMode=snapshot.mode;
+ inventoryNamespaces=snapshot.names;
+ watched=snapshot.allowed;
+ inventoryRows=snapshot.claims;
+ if(!discoveryMode||browseOnly())selectableOnly=false;
+ if(!inventoryNamespaces.includes(namespace))namespace='All namespaces';
+ if(!inventoryRows.some(c=>(c.sc||'__manual')===storageFilter))storageFilter='';
+}
 // Keep selections by UID across refreshes. A PVC recreated at the same name must be
 // reviewed again, even if the visible row looks identical.
 async function readInventory(){
@@ -480,10 +614,11 @@ async function readInventory(){
   const data=await getJSON('/api/inventory');
   if(request!==inventoryRequest)return;
   const selectedBefore=new Map(inventoryRows.filter(c=>picked.has(c.uid)).map(c=>[c.uid,c.ns+'/'+c.name]));
-  inventoryRows=data.claims;watched=data.namespaces;clusterMode=data.mode;
-  if(!inventoryRows.some(c=>(c.sc||'__manual')===storageFilter))storageFilter='';
+  clusterMode=data.mode;
+  const previousUids=namespaceUids;
+  setInventoryScope(inventorySnapshot(data));
   invalidatePlan();
-  const available=new Set(inventoryRows.filter(c=>!gatedClaim(c)).map(c=>c.uid));
+  const available=new Set(inventoryRows.filter(c=>!gatedClaim(c)&&previousUids.get(c.ns)===namespaceUids.get(c.ns)).map(c=>c.uid));
   const lost=[];
   for(const uid of picked){
     if(available.has(uid))continue;
@@ -497,13 +632,19 @@ async function readInventory(){
   if(lost.length){
     selectionWarning='Inventory changed. Removed '+lost.length+' selected PVC'+(lost.length===1?'':'s')+' that disappeared, changed identity or became unavailable. Review the remaining selection and downtime settings. '+lost.join(', ');
   }
-  if(!inventoryRows.some(c=>c.uid===selectedUID))selectedUID=inventoryRows[0]?.uid||'';
-  document.querySelector('.env').textContent=clusterMode==='local'?'Local staging workspace':'Kubernetes · '+(watched.join(', ')||'cluster');
+  if(!inventoryRows.some(c=>c.uid===selectedUID))selectedUID=discoveryMode?'':inventoryRows[0]?.uid||'';
+  document.querySelector('.env').textContent=clusterMode==='local'?'Local staging workspace':discoveryMode?'Kubernetes · Cluster inventory':'Kubernetes · '+(watched.join(', ')||'cluster');
   inventoryError='';
  }catch(e){
   if(request!==inventoryRequest)return;
   inventoryError='Cannot read Kubernetes inventory ('+e.message+').';
-  inventoryRows=[];selectedUID='';invalidatePlan(true);
+  setInventoryScope({mode:discoveryMode||controllerState?.discoveryMode||'',names:[],allowed:[],claims:[]});
+  selectedUID='';invalidatePlan(true);
+  if(picked.size){
+    picked.clear();
+    selectionChangedLive(view==='plan'&&planPage==='existing'?'existing':'edit');
+    selectionWarning='Selection cleared. Refresh inventory and check the claims again.';
+  }
  }
  try{
   const classes=await getJSON('/api/storageclasses');
@@ -511,8 +652,9 @@ async function readInventory(){
   storageClasses=classes.classes||[];
   if(targetClass&&!storageClasses.some(sc=>sc.name===targetClass))targetClass='';
  }catch(e){if(request!==inventoryRequest)return;storageClasses=[];planProblem='Cannot read StorageClasses ('+e.message+').'}
- if(privateEnabled&&inventoryRows.some(isSmbClaim)){await refreshHistory();if(request!==inventoryRequest)return}
+ if(privateEnabled&&!discoveryMode&&inventoryRows.some(isSmbClaim)){await refreshHistory();if(request!==inventoryRequest)return}
  invReady=true;if(view==='inventory')liveInventory();else if(view==='plan')livePlan();
+ else if(managed&&view==='history'){liveHistory();refreshHistory()}
  return true;
 }
 function liveHistory(){
@@ -552,7 +694,7 @@ function liveView(name){
  document.title='k8ator · '+title(name);
  if(name==='inventory'){liveInventory();if(switchedClaims.size)readInventory()}else if(name==='plan')livePlan();else{liveHistory();if(managed)refreshHistory()}
 }
-function selectedLive(){return inventoryRows.filter(c=>picked.has(c.uid)&&!c.risk)}
+function selectedLive(){return inventoryRows.filter(c=>picked.has(c.uid)&&!gatedClaim(c))}
 function chainText(consumer){
  return ((consumer.chain&&consumer.chain.length)?consumer.chain:[consumer.owner]).join(' → ');
 }
@@ -1072,7 +1214,7 @@ function additionalOptions(rows){
  const manual=single&&destKind==='persistentVolume';
  const manualLun=raw&&[rows[0],targetsFor(rows).mapping[0].target].some(c=>c?.volumeSource?.type==='iscsi');
  return `<details class="card extraPlan" ${raw||manual||!managed?'open':''}><summary>${raw?'Block copy settings':manual?'Manual PV reservation':'Run settings'}</summary>
-   <div class="pad runFields"><div class="formrow"><label class="field">Run ID<input id="runId" value="${esc(runId)}" placeholder="${managed?'Generated at review':'e.g. ledger-move'}"></label>${runLogin()}</div>
+   <div class="pad runFields"><div class="formrow"><label class="field">Run ID<input id="runId" value="${esc(runId)}" placeholder="${managed?'Generated at review':'e.g. orders-move'}"></label>${runLogin()}</div>
    ${managed&&!single?`<div class="formrow"><label class="field">Concurrent copies · advanced<select id="copySharing">
      <option value="auto"${chosen('auto',copySharing)}>Automatic · share across plans</option>
      <option value="manual"${chosen('manual',copySharing)}>Manual · set a maximum</option>
@@ -1551,10 +1693,15 @@ async function prepareBatch(action){
    for(let attempt=0;attempt<40;attempt++){
     const fresh=await getJSON('/api/inventory');
     if(!unchanged())return;
-    const pending=checkPrepared(mapping,fresh.claims,ids,observed);
+    const snapshot=inventorySnapshot(fresh);
+    if(snapshot.mode!==discoveryMode||(snapshot.mode&&snapshot.uids.get(ns)!==namespaceUids.get(ns))){
+      await readInventory();
+      throw Error('Migration access changed. Check the original and staging claims before continuing.');
+    }
+    const pending=checkPrepared(mapping,snapshot.claims,ids,observed);
     if(!pending){
      if(start){
-       inventoryRows=fresh.claims;
+       setInventoryScope(snapshot);
        const current=selectedLive(), checked=targetsFor(current);
        const next=copyOptions(current,checked.mapping);
        if(next.nfs){
@@ -1727,6 +1874,10 @@ async function openDraft(file){
  }catch(error){selectionWarning=error.message;livePlan()}
 }
 function livePlan(){
+  if(browseOnly()){
+    el('plan').innerHTML='<div class="heading"><h1>Migration plan</h1></div><div class="card empty"><h2 data-guide="discovery">No migration access</h2><p>'+accessInstructions()+'</p><button class="primary" data-view="inventory">Open inventory</button></div>';
+    return;
+  }
   const rows=planPage==='existing'?[]:selectedLive();
   if(managed&&rows.length&&rows.every(isSmbClaim)){
    el('plan').innerHTML='<div class="heading"><div><h1 data-guide="portableSmb">SMB migration</h1><p class="sub">'+esc(rows.length===1?rows[0].ns+' / '+rows[0].name:rows.length+' sources')+'</p></div><div class="inlineActions"><button data-view="inventory">Edit selection</button><button id="refreshPortable">Refresh</button></div></div>'+(rows.length>1?smbBulk(rows):'<article class="card pad">'+storageBindingPanel(rows[0])+'</article>');
@@ -1743,7 +1894,7 @@ function livePlan(){
     <div class="inlineActions">${editing?`<button id="openDraft">Open draft</button><input id="draftFile" type="file" accept=".json,application/json" hidden>
     ${rows.length?'<button id="saveDraft">Save draft</button>':''}`:''}${existing?managed&&groupStatusView?.cutover?'<button data-view="inventory">View inventory</button>':'<button id="backToEdit">Back to plan</button>':'<button data-view="inventory">Edit selection</button><button id="openExisting">Existing run</button>'}</div></div>`;
   const empty=`<div class="card empty"><h2>Choose the PVCs to move</h2><p class="planHelp">Select individual claims or all claims for a workload in Inventory.</p><button class="primary" data-view="inventory">Open inventory</button></div>`;
-  const suggestions=!editing?'':inventoryRows.filter(c=>!picked.has(c.uid)&&!c.risk).map(c=>`<option value="${esc(c.name)}">${esc(c.ns)} · ${esc(c.sc||'No class')}</option>`).join('');
+  const suggestions=!editing?'':inventoryRows.filter(c=>!picked.has(c.uid)&&!gatedClaim(c)&&(!discoveryMode||c.ns===rows[0]?.ns)).map(c=>`<option value="${esc(c.name)}">${esc(c.ns)} · ${esc(c.sc||'No class')}</option>`).join('');
   const edit=!editing?'':rows.length?`<div class="planStack">
     <article class="card"><div class="panelhead"><div><h2>Volume destinations</h2>
     <p class="planHelp">${bulk?'Choose a target class and Apply to checked. Unchecking a row skips the bulk edit only. Use Remove to leave it out of the move. Use one namespace and up to 200 claims per plan. Choose compatible disks or shared filesystems. Check Copy method for any restrictions.':'For new storage choose StorageClass and the class your administrator approved. The cluster default may be unsuitable. Existing PVC and manual PV are for storage prepared in advance.'}</p>
@@ -1790,6 +1941,8 @@ function futureTime(value){
 function previewBody(){
   const rows=selectedLive();
   if(!rows.length||rows.length>200)throw Error('Select between 1 and 200 PVCs per plan.');
+  if(discoveryMode&&new Set(rows.map(c=>c.ns)).size!==1)throw Error('Choose claims from one app namespace per plan.');
+  if(discoveryMode&&targetsFor(rows).mapping.some(m=>m.target?.readOnly))throw Error('Choose a destination with migration access.');
   if(evictions.size||wantPoint){
     if(!managed||destKind==='persistentVolume'||groupRestrictions(rows)||rows.some(c=>c.volumeSource?.type!=='csi'))
       throw Error('Individual shutdown and group snapshots require a managed CSI filesystem migration.');
@@ -1857,7 +2010,7 @@ function bulkReservation(rows){
  if(!managed||new Set(rows.map(c=>c.ns)).size!==1)return '';
  return `<details class="pad" ${batchOpen?'open':''}><summary>Reserve existing PVs for multiple claims</summary>
  <p class="planHelp">For manually provisioned storage, including volumes without CSI. Paste one row per source in this namespace. Use spaces, commas or tabs. Enter the source PVC, staging PVC, available PV, PV UID and PV resourceVersion in that order. Get the last two values from the PV metadata. Each source must be approved for migration.</p>
- <label class="field">Manual volume mappings<textarea id="manualRows" rows="5" spellcheck="false" placeholder="ledger-0 ledger-0-stage local-01 4f70c545-… 125934">${esc(batchMappings)}</textarea></label>
+ <label class="field">Manual volume mappings<textarea id="manualRows" rows="5" spellcheck="false" placeholder="orders-0 orders-0-stage local-01 4f70c545-… 125934">${esc(batchMappings)}</textarea></label>
  <button id="reserveMapped" ${batchPending?'disabled':''}>${batchPending?'Checking bindings…':'Review and reserve volumes'}</button>
  <p class="planHelp">This binds volumes to staging claims. It does not copy data or stop applications. Retry with the same mappings if preparation is interrupted.</p></details>`;
 }
@@ -2055,7 +2208,7 @@ document.addEventListener('click',e=>{
  if(b.id==='allStandalone'){for(const uid of standalonePods(selectedLive()).keys())evictions.add(uid);invalidatePlan();livePlan();return}
  if(b.id==='clearPicks'){picked.clear();selectionChangedLive();return}
  if(b.id==='findRun'){showSaved(watched.length===1?watched[0]:'','');return}
- if(b.id==='refreshHistory'){refreshHistory();return}
+  if(b.id==='refreshHistory'){if(browseOnly())readInventory();else refreshHistory();return}
  if(b.dataset.openRun){showSaved(b.dataset.ns,b.dataset.openRun);return}
  if(b.dataset.cancelRun){cancelPlanned(b);return}
  if(b.id==='viewSelected'){liveView('plan');return}
@@ -2100,7 +2253,8 @@ document.addEventListener('click',e=>{
  if(b.id==='readBack'){warmPost('/api/group-readback', {namespace:groupNamespace, runId:groupRun});return}
  if(b.id==='reviewLeftovers'){
   const result=el('leftovers');result.textContent='Checking managed namespaces…';b.disabled=true;
-  Promise.all(watched.map(namespace=>postJSON('/api/untracked',{namespace}))).then(rows=>{
+  const targets=discoveryMode?[...new Set(inventoryRows.filter(c=>!c.readOnly).map(c=>c.ns))]:watched;
+  Promise.all(targets.map(namespace=>postJSON('/api/untracked',{namespace}))).then(rows=>{
     const items=rows.flatMap(x=>x.items);
     result.innerHTML=items.length?'<div class="note">Marked storage without a matching plan or journal. Check ownership and usage before retiring any claim.</div>'+items.map(x=>'<p>'+esc(x.namespace+'/'+x.name)+' · '+esc(x.kind)+'</p>').join(''):'<p class="okline">No untracked K8ator claims found in the managed namespaces.</p>';
   }).catch(e=>{result.textContent=e.message}).finally(()=>{b.disabled=false});return
@@ -2294,6 +2448,7 @@ document.addEventListener('change',e=>{
   const t=e.target;
   const data=t.dataset||{};
   if(t.id==='draftFile'){openDraft(t.files?.[0]);return}
+  if(t.id==='selectableOnly'){selectableOnly=t.checked;liveRows();return}
   if(t.id==='liveClass'){storageFilter=t.value;liveRows();return}
   if(t.id==='liveScope'){namespace=t.value;liveRows();return}
   if(t.id==='liveMode'){volumeMode=t.value;liveRows();return}
@@ -2304,7 +2459,8 @@ document.addEventListener('change',e=>{
     syncEdits(selectedLive());return;
   }
   if(data.pick||t.id==='pickVisible'){
-    const ids=data.pick?[data.pick]:filteredClaims().filter(c=>!gatedClaim(c)).map(c=>c.uid);
+    if(t.disabled)return;
+    const ids=filteredClaims().filter(c=>!gatedClaim(c)&&(!data.pick||c.uid===data.pick)).map(c=>c.uid);
     for(const uid of ids){
       if(t.checked)picked.add(uid);
       else picked.delete(uid);
@@ -2375,6 +2531,10 @@ const loginNamespace=document.body.dataset.signin;
 // Keep the short-lived console session in memory. After a 401 reload into sign-in without
 // replaying the failed operation.
 async function consoleFetch(path,options={}){
+ if(discoveryMode&&path.startsWith('/api/group-status?')){
+   const ns=new URL(path,location.origin).searchParams.get('namespace');
+   options.headers={...options.headers,'X-K8ator-Namespace-Uid':namespaceIdentity(ns)};
+ }
  if(consoleSession)options.headers={...options.headers,'X-K8ator-Session':consoleSession};
  const response=await fetch(path,options);
  if(response.status===401&&consoleSession){consoleSession='';location.reload()}

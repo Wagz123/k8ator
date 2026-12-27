@@ -1,4 +1,5 @@
-"""Read only the namespaced objects, bound PVs, and StorageClasses used by inventory and previews."""
+"""Inventory and previews with separate paths for visible and migration-eligible claims."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import re
@@ -46,6 +47,9 @@ class Cluster:
 
 
 def namespaces():
+    if "K8ATOR_DISCOVERY" in os.environ:
+        from .discovery import configured_names
+        return configured_names()
     configured = os.environ.get("K8ATOR_NAMESPACES") or (CREDENTIALS / "namespace").read_text()
     values = list(dict.fromkeys(part.strip() for part in configured.split(",")))
     if not all(re.fullmatch(r"[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?", n) for n in values):
@@ -160,7 +164,7 @@ def replacement_risk(metadata):
     return ""
 
 
-def inventory(api, scope):
+def inventory(api, scope, *, claims_by_namespace=None):
     results = []
     for namespace in scope:
         ns = quote(namespace, safe="")
@@ -174,7 +178,8 @@ def inventory(api, scope):
         usage, details = consumer_index(pods, parents)
         published = published_claims(pods)
         del pods
-        pvc_list = list(api.items(prefix + "/persistentvolumeclaims"))
+        pvc_list = (list(api.items(prefix + "/persistentvolumeclaims")) if claims_by_namespace is None
+                    else claims_by_namespace[namespace])
         cloning = pending_clones(pvc_list)
         for obj in pvc_list:
             meta, spec, status = obj["metadata"], obj["spec"], obj.get("status", {})
@@ -235,6 +240,91 @@ def inventory(api, scope):
                 "annotations": [[key, "(value omitted)"] for key in sorted(meta.get("annotations", {}))],
             })
     return {"namespaces": scope, "claims": sorted(results, key=lambda row: (row["ns"], row["name"]))}
+
+
+def _visible_claim(obj, reason):
+    """No PV lookup, workload details, labels, annotations or arbitrary spec fields."""
+    meta, spec, status = obj["metadata"], obj["spec"], obj.get("status") or {}
+    modes = list(spec.get("accessModes") or [])
+    return {
+        "ns": meta["namespace"], "name": meta["name"], "uid": meta["uid"],
+        "phase": status.get("phase", "Unknown"), "mode": spec.get("volumeMode", "Filesystem"),
+        "access": "/".join(ACCESS.get(a, a) for a in modes), "accessModes": modes,
+        "capacity": (status.get("capacity") or {}).get("storage", ""),
+        "request": ((spec.get("resources") or {}).get("requests") or {}).get("storage", ""),
+        "sc": spec.get("storageClassName") or "",
+        "readOnly": True, "readOnlyReason": reason, "risk": reason,
+    }
+
+
+def cluster_inventory(api, access):
+    """List PVCs once. Resolve consumers and bound PVs only where migrations are enabled."""
+    policy = access.discovery
+    ready = access.check()["ready"]
+    grouped = {}
+    for claim in api.items("/api/v1/persistentvolumeclaims"):
+        meta = claim["metadata"]
+        if not is_run_state(meta):
+            grouped.setdefault(meta["namespace"], []).append(claim)
+    # A namespace may have vanished since listing claims. Keep those rows
+    # read-only. Never infer namespace identity from a claim or from its name.
+    names = policy.roster(api)
+    uids = policy.describe(names, ready)["namespaceUids"]
+
+    def resolve(ns):
+        uid = uids[ns]
+        try:
+            if access.live(ns, uid):
+                rows = inventory(api, [ns], claims_by_namespace=grouped)["claims"]
+                return ns, [dict(row, namespaceUid=uid) for row in rows]
+        except HTTPError as error:
+            if error.code not in (401, 403, 404):
+                raise
+            error.close()
+        return ns, None
+
+    rows = []
+    eligible = grouped.keys() & uids.keys()
+    if eligible:
+        # Bound fan-out independently of the number of namespaces on the cluster.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for ns, resolved in pool.map(resolve, eligible):
+                if resolved is None:
+                    names[ns] = None
+                else:
+                    rows.extend(resolved)
+    details = policy.describe(names, ready)
+    for ns, claims in grouped.items():
+        if ns not in details["namespaceUids"]:
+            rows.extend(_visible_claim(obj, policy.reason(ns)) for obj in claims)
+    return {**details, "namespaces": sorted(names.keys() | grouped.keys()),
+            "claims": sorted(rows, key=lambda row: (row["ns"], row["name"]))}
+
+
+def preview_permitted(snapshot, payload):
+    """Validate selected UIDs against the refreshed writable rows, never browser flags."""
+    if "discoveryMode" not in snapshot:
+        return True
+    if snapshot["discoveryMode"] != "quickstart":
+        return False
+    selected = _selection(payload.get("uids", []))
+    allowed = snapshot.get("namespaceUids", {})
+    claims = {row["uid"]: row for row in snapshot["claims"]
+              if not row.get("readOnly") and row["ns"] in allowed
+              and row.get("namespaceUid") == allowed[row["ns"]]}
+    if not selected or any(uid not in claims for uid in selected):
+        return False
+    selected_ns = {claims[uid]["ns"] for uid in selected}
+    if len(selected_ns) != 1 or ("namespace" in payload and selected_ns != {payload["namespace"]}):
+        return False
+    target = payload.get("destination")
+    if isinstance(target, dict) and target.get("namespace") and selected_ns != {target["namespace"]}:
+        return False
+    if isinstance(target, dict) and target.get("kind") == "persistentVolumeClaim" and target.get("uid"):
+        row = claims.get(target["uid"])
+        if not row or (row["ns"], row["name"]) != (target.get("namespace"), target.get("name")):
+            return False
+    return True
 
 
 def storage_classes(api):
@@ -583,7 +673,7 @@ def migration_preview(snapshot, classes, uids, target_name, destination=None, ta
     target_classes = target_classes or {}
     classes = list(classes or [])
     by_name = {row["name"]: row for row in classes}
-    claims = list(snapshot.get("claims") or [])
+    claims = [row for row in snapshot.get("claims") or [] if not row.get("readOnly")]
     by_uid = {row["uid"]: row for row in claims}
     blockers = []
     unknowns = []
