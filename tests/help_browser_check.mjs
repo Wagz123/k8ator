@@ -212,6 +212,14 @@ try {
   assert.match(await page.innerText('#helpDialog section'),/temporary installation during a migration project/);
   await inspectParameters();
   seen.add('start');
+  await page.fill('#helpDialog input','gitops compatibility');
+  await click('.helpMatches [data-topic=workloadMatrix]');
+  assert.match(await page.innerText('#helpTitle'),/Workload and GitOps compatibility matrix/);
+  assert.equal(await page.locator('.helpReference thead th').count(),6);
+  assert.equal(await page.locator('.helpReference tbody tr').count(),13);
+  seen.add('workloadMatrix');
+  await click('.helpReference [data-topic=start]');
+  assert.match(await page.innerText('#helpTitle'),/first migration/);
   await click('.helpTools [data-topic=terms]');
   assert.match(await page.innerText('#helpDialog'),/unique identifier/);
   assert.ok(await page.locator('#helpDialog .helpSteps strong').count()>=5);

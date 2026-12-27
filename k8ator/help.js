@@ -425,6 +425,12 @@
       "Select the owner shown in the inspector. When asked for a Deployment name, enter just the name, such as orders, without the namespace or Deployment/ prefix.",
       "Verify the controller and namespace. Stopping a Deployment takes all of its replicas offline. Check separately for jobs, other apps and outside clients that can change these volumes."
     ],
+    workloadMatrix: [
+      "Workload and GitOps compatibility matrix",
+      "Find the controller for your app and check what K8ator can do in Quickstart.",
+      "Choose an app to see who stops it, which policy it requires and how it can restart.",
+      "Keep the app offline until verification passes."
+    ],
     gitops: [
       "Suspend GitOps or an operator",
       "A manager can recreate stopped apps or restore an old storage setting. Pausing it is separate from stopping the app.",
@@ -826,6 +832,38 @@
   };
   // Static, offline reference data. Keep rows in the same order as the
   // documentation and give every setting an explicit omission rule.
+  // Keep the comparison separate from the four-column parameter reference.
+  // The same cells appear in Before you begin on the documentation site.
+  const workloadColumns = ["Workload / controller", "Stop or pause", "Restart or resume", "Default Quickstart", "Required Helm settings", "What was tested"];
+  const workloadRows = [
+    ["Deployment", "Select the Deployment to scale it to zero. Check for another manager first.", "Choose restart to restore the saved replica count. Check the new Pods.", "Yes, for an eligible Deployment.", "None extra for scaling alone.", "0.2.0 live, scoped NFS. Selected stop and separate restart of two replicas."],
+    ["Standalone ReplicaSet", "Select the set if it has no owner and uses the source PVC.", "Choose restart to restore its saved replicas. Check the replacement Pods.", "Yes, if eligible.", "None extra.", "Earlier live test, Dec 14, 2026. Same set identity. A new Pod read 20,000 records."],
+    ["ReplicaSet owned by a Deployment", "Select the parent Deployment. K8ator rejects a direct request for its child.", "Restart the Deployment. It manages its ReplicaSets.", "Parent only.", "None extra for the parent alone.", "0.2.1-beta.1 simulation rejected child selection. No independent restart."],
+    ["StatefulSet", "Use an approved set with both retention settings at `Retain`. Otherwise plan a safe external stop.", "After verification restore replicas. If the template changed, check the new set identity and each numbered PVC.", "No built-in approval for scaling or template changes.", "Explicit `watchNamespaces` and a named `workloadPolicies` entry.", "0.2.0 live, scoped NFS. Two replicas restored with the same template. Template replacement tested separately in an earlier build."],
+    ["Standalone Pod", "If offered, select graceful eviction of the exact Pod. Respect disruption limits. Save its manifest first.", "Recreate the Pod yourself. No controller replaces it.", "Eviction only, if eligible.", "None extra.", "0.2.1-beta.1 simulated eviction and identity checks. No confirmed live eviction."],
+    ["DaemonSet", "A Pod template that uses the PVC blocks the move even with no Pods. Resolve that reference outside K8ator.", "Restore the reviewed configuration yourself. Check each node.", "No.", "No setting enables it.", "0.2.1-beta.1 code check only. No live automation."],
+    ["Job", "Wait for completion or failure and cleanup of its Pods. An unfinished Job still blocks the move.", "Decide whether another run is safe. Check for duplicate work.", "No.", "No setting enables it.", "0.2.1-beta.1 simulated active, unfinished and finished Jobs. No live automation."],
+    ["CronJob", "Suspend future runs and check existing Jobs. Even suspended, a template referencing the PVC blocks the move. Resolve it externally.", "Review missed runs before you restore the schedule.", "No.", "No setting enables it.", "0.2.1-beta.1 simulated blocking check for raw block. No live automation."],
+    ["HorizontalPodAutoscaler (HPA)", "Resolve the conflicting scale target outside K8ator. Zero replicas do not clear this check.", "Restore autoscaling yourself once the app is healthy.", "No.", "No setting enables it.", "0.2.1-beta.1 simulated blocking check for raw block. No live automation."],
+    ["Flux HelmRelease", "Select the approved app to pause a top-level HelmRelease via `spec.suspend`. Stop the app separately.", "Request resume. Check the class value, original pause setting and Flux readiness.", "No. Scoped only.", "Named policy with `manager.kind` set to `HelmRelease`, `manager.name` and `manager.classPath` starting with `values.`", "Earlier live tests included Flux helm-controller 1.7.3. The Git-backed path tested then is retired."],
+    ["Flux Kustomization", "Coordinate the pause and desired state in Git yourself. Stop if ownership checks still fail.", "Resume externally and check the applied revision and storage class.", "No.", "Rejected as a policy manager.", "Earlier live Flux Kustomize controller 1.10.3 test. Git-backed path retired."],
+    ["Argo CD Application", "Coordinate sync and desired state in Git yourself. Check parent applications too.", "Resume sync externally. Confirm the intended revision and class.", "No.", "Rejected as a policy manager.", "Earlier live Argo CD 3.6.6 test included a changed branch. Git-backed path retired."],
+    ["Compatible custom operator", "Select the approved app to pause its named manager via `spec.paused`. Stop the app separately.", "Request resume. Check that the operator observed the updated configuration.", "No. Scoped only.", "Named policy and `manager` with kind, name, group, version, plural and `classPath`.", "Earlier live test, Dec 12, 2026. One test operator paused, changed class and resumed after a permissions retry."]
+  ];
+  const workloadGuide = [
+    "For a managed filesystem migration in K8ator 0.2.1-beta.1, start with the Pod that uses the PVC. Follow its owner to the app you need to stop. A controller can replace a Pod you delete. A GitOps service can undo your changes by reapplying settings from Git.",
+    "In Applications and GitOps, choose which apps K8ator should stop and which you will stop yourself. Scaling to zero stops all replicas of that app. Pausing a manager is a separate choice and leaves existing Pods running. Stop all apps, Jobs and clients you manage yourself before a one-pass copy or before the final sync of a two-stage copy.",
+    "Wait for the Pods to finish and for Kubernetes and the storage driver to release their mounts. A replica count of zero alone proves neither. If a Pod still references the claim or a disk stays attached where it must detach, investigate before proceeding. Never force a detach to get past a check.",
+    "After the switch, run Verify data. Only after it passes, choose Restart workloads or Resume reconciliation when offered. Either can start changes immediately. K8ator does not reopen the app unattended. Restore anything you stopped yourself and check a recent record in the app.",
+    "The three initial 0.2.1-beta.1 migration checks used manual shutdown and independent Pods to read the data. They did not test K8ator stopping or restarting apps. Simulations below use test objects. Earlier live runs used different builds."
+  ];
+  const workloadNotes = [
+    "Use an explicit `watchNamespaces` list for `workloadPolicies`. Name the exact namespace, kind and name of one Deployment or StatefulSet. For manager control, use one approved app and its claims per run. The manager must be in the same namespace with no parent managing it.",
+    "Set `manager.classPath` relative to `spec`. For example, `values.persistence.storageClass` selects `spec.values.persistence.storageClass` in a HelmRelease. `storage.className` selects `spec.storage.className` in a compatible custom resource. Check the real field first. K8ator can update one existing class field in Kubernetes. It cannot change Git.",
+    "For a StatefulSet, check `spec.persistentVolumeClaimRetentionPolicy`. Both `whenScaled` and `whenDeleted` must effectively be `Retain`. This is separate from a PV’s reclaim policy. A class change can recreate a stopped, top-level set. A nested set needs its owning operator. Include every existing numbered claim for each changed template, even for scaled-down replicas, with one destination class per template.",
+    "If a manager or a scheduled task can undo a stop, resolve that conflict with its owner. A manual pause alone may still fail the ownership check. Keep the tracking metadata intact. After resuming, confirm that the live configuration agrees with the intended state.",
+    "The scoped 0.2.0 NFS runs covered KubeKey with Kubernetes 1.37.4, OpenShift 4.22.26, Talos 1.14.8 and EKS with Kubernetes 1.35.11. The Deployment and StatefulSet kept their identities and templates. These results do not qualify other controllers or a new release."
+  ];
   const columns = ['Parameter','Input format and possible inputs','Description','Default if omitted'];
   const references = [
     {group:"Helm chart", name:"Namespaces and operator access", topics:["login", "security", "controller", "namespace", "discovery"], rows:[
@@ -972,9 +1010,9 @@
     ]},
     {group:"Dashboard", name:"Application controls", topics:["apps", "scale", "scaleName", "evictions", "owners", "gitops"],
       intro:"For each app, job or client that can change the data, record who will stop it and confirm who can bring it back. Set copy options and run limits before review.", rows:[
-      ["Have K8ator stop an app", "Checkbox for one claim.", "Ask K8ator to reduce the selected app to zero running copies before the offline copy or final sync. You still need to stop other apps or jobs that can change the data.", "Unchecked. You stop writers."],
+      ["Have K8ator stop an app", "Checkbox for one claim.", "Ask K8ator to reduce the selected app to zero running copies before the offline copy or final sync. You still need to stop other apps or jobs that can change the data.", "Unchecked. You stop the app yourself."],
       ["Workload", "Eligible listed owner, or a Deployment name when the text field is shown.", "Identifies the single workload to scale down. Confirm the exact kind and name.", "First eligible choice when enabled. Enter the name if there is no list."],
-      ["Stop writers for an app", "I will stop this app or K8ator will stop this app for each eligible group owner.", "Choose who stops the app that writes to these claims. The choice applies to every claim the app uses.", "I will stop this app."],
+      ["Who stops each app", "I will stop this app or K8ator will stop this app for each eligible group owner.", "Choose who stops the app that writes to these claims. The choice applies to every claim the app uses.", "I will stop this app."],
       ["Stop a standalone Pod gracefully", "Checkbox per eligible standalone Pod.", "Requests eviction before final copy. Save its definition and arrange recreation separately.", "Unchecked. You stop that Pod."],
       ["Pause the service that manages the app", "Checkbox when a manager is authorized.", "Ask the approved manager to pause so it cannot bring the app back early. Stop other apps, jobs and outside clients separately.", "Unchecked."],
       ["Approved workload", "A workload in this namespace with a configured manager policy.", "Identifies which workload's manager to pause.", "First eligible policy when pause is enabled. Verify the selection."]
@@ -1041,12 +1079,12 @@
       ["Both sides are shares", "Checkbox for two eligible administrator-approved kernel mounts.", "Chooses the shared POSIX path for whole independent volumes with Linux ACLs.", "Unchecked."],
       ["Preserve native NFSv4 access lists", "Checkbox for two compatible NFS shares.", "Preserves ordered rules with matching identities. Requires hard-link support and excludes symbolic links and separate audit lists.", "Unchecked. No native ACL preservation."],
       ["Permissions confirmation", "Checkbox for the stated permissions, ownership, link and file restrictions on the bound pair.", "Confirms the data fits the selected profile. Read the text again after changing options.", "Unchecked. Required before a network copy."],
-      ["Writer confirmation", "Checkbox confirming that only the planned applications will write.", "Confirm that other apps and machines cannot write to the share. This checkbox records your check. It cannot block those clients.", "Unchecked. Required before a network copy."]
+      ["Confirm exclusive access to the share", "Checkbox confirming that only the planned applications will write.", "Confirm that other apps and machines cannot write to the share. This checkbox records your check. It cannot block those clients.", "Unchecked. Required before a network copy."]
     ]},
     {group:"Storage", name:"Raw destination controls", topics:["block", "fence", "rawRecovery"],
       intro:"The capacity policy applies to the actual device sizes. Check both devices independently even if their PVC requests match.", rows:[
       ["Destination capacity or Target geometry", "Same size (`exact`) or zero and verify extra space (`zero-tail`).", "Requires matching capacity or explicitly clears and verifies a larger tail. Neither option accepts a smaller target.", "`exact`. Require the same size."],
-      ["External writers stopped", "Checkbox for a manual iSCSI LUN where offered.", "Confirm that every other app or host has stopped writing to these devices or has had its write access blocked. Keep that protection in place.", "Unchecked. Do not proceed where required until verified."]
+      ["Confirm other clients cannot write to the LUN", "Checkbox for a manual iSCSI LUN where offered.", "Confirm that every other app or host has stopped writing to these devices or has had its write access blocked. Keep that protection in place.", "Unchecked. Do not proceed where required until verified."]
     ]},
     {group:"Controller", name:"Admission settings", topics:["copySharing", "parallel"],
       intro:"Use the complete chart reference to check the nested fields. The first three limits count different operations. A lower plan limit or current capacity can further reduce throughput.", rows:[
@@ -1121,8 +1159,8 @@
       ["`resources.requests.storage`", "Positive storage quantity, such as `1Gi` (1,073,741,824 bytes). Check minimums and quota.", "Requests per-claim capacity. Keep both requests equal in the exercise and check usable space after formatting.", "Required. Set `1Gi` or a suitable larger size for each claim."]
     ]},
     {group:"Kubernetes examples", name:"Application CPU and memory", topics:["capacity", "apps"],
-      intro:"Paths are relative to the `writer` container. These are small Kubernetes resource requests and limits for the sleeping test process. Check the admitted Pod because namespace defaults and quotas can change the result.", rows:[
-      ["`resources.requests.cpu`", "CPU quantity in cores or millicores, with a minimum increment of `1m`. The invoice app’s `writer` container asks for `5m`, or 0.005 CPU.", "Reserves CPU for scheduling. A request alone does not impose a CPU ceiling.", "A policy may supply it. Otherwise inherits a specified CPU limit, or has no CPU request."],
+      intro:"Paths are relative to the `app` container. These are small Kubernetes resource requests and limits for the sleeping test process. Check the admitted Pod because namespace defaults and quotas can change the result.", rows:[
+      ["`resources.requests.cpu`", "CPU quantity in cores or millicores, with a minimum increment of `1m`. The invoice app’s `app` container asks for `5m`, or 0.005 CPU.", "Reserves CPU for scheduling. A request alone does not impose a CPU ceiling.", "A policy may supply it. Otherwise inherits a specified CPU limit, or has no CPU request."],
       ["`resources.requests.memory`", "Byte quantity such as `8Mi`. One MiB is 1,048,576 bytes.", "Reserves memory for scheduling. The exercise requests less than the limit.", "A policy may supply it. Otherwise inherits the memory limit, `32Mi` here, if set."],
       ["`resources.limits.memory`", "Memory quantity at least as large as the request. The example uses `32Mi`.", "Sets the memory ceiling. Exceeding it can lead to termination.", "No container memory limit unless policy sets one."],
       ["`resources.limits.cpu`", "CPU quantity at least as large as the request, such as `100m`.", "Caps CPU usage through throttling when enforced. The exercise leaves this field out.", "No container CPU limit unless policy sets one."]
@@ -1142,7 +1180,7 @@
       ["`volumeMounts[].mountPath`", "Absolute path in the container, here `/data`.", "Makes the named volume available to the test process.", "Required for each mount."]
     ]},
     {group:"Kubernetes examples", name:"Two-volume mappings", topics:["mapping", "mount"],
-      intro:"Keep the writer's resources and security settings the same as in the one-claim exercise. For each pair use the same claim settings. The fields below tie the two source claims to different paths on a single Pod.", rows:[
+      intro:"Keep the app's resources and security settings the same as in the one-claim exercise. For each pair use the same claim settings. The fields below tie the two source claims to different paths on a single Pod.", rows:[
       ["`metadata.name`", "Distinct PVC names in `pvc-practice`. This lab uses `orders-live`, `orders-next`, `audit-live` and `audit-next`.", "Distinguishes the two live claims from their staging partners.", "Required for these named manifests."],
       ["`spec.storageClassName`", "An existing compatible dynamic StorageClass name for each PVC.", "Use the source class for both live claims and the destination class for both staging claims.", "Kubernetes can choose a default class. Set all four explicitly here."],
       ["`spec.resources.requests.storage`", "Positive per-claim quantity. Use `1Gi` each, or increase all four equally.", "Requests at least 4 GiB total in this example. Additional temporary copies and state require separate quota.", "Required on every PVC."],
@@ -1334,8 +1372,12 @@
   let original, origin, current;
   // Search help copy only. Reading the live document would index names,
   // identifiers and form contents, including information hidden by filters.
-  const index = Object.entries(topics).map(([id, parts]) =>
-    ({id, name:parts[0], text:parts.join(' ').toLowerCase()}));
+  const index = Object.entries(topics).map(([id, parts]) => {
+    const copy = id==='workloadMatrix'
+      ? [...parts,...workloadColumns,...workloadGuide,...workloadRows.flat(),...workloadNotes,'argocd autoscaling']
+      : parts;
+    return {id, name:parts[0], text:copy.join(' ').toLowerCase()};
+  });
   // Build this index once. Contextual links and searches use the same data.
   const parameterIndex = references.map(({group, name, rows}, id) => ({
     id, name:group+' · '+name,
@@ -1355,7 +1397,7 @@
   function showPage(name, page) {
     title.textContent = name;
     find('section').hidden = page!=='topic';
-    reference.hidden = page!=='parameters';
+    reference.hidden = page!=='parameters' && page!=='matrix';
     reference.replaceChildren();
     matches.replaceChildren();
     dialog.scrollTop = body.scrollTop = 0;
@@ -1396,6 +1438,88 @@
       }
     });
   }
+  function helpTable(columns,rows) {
+    // Keep the native table structure when narrow screens stack the cells.
+    const table = document.createElement('table');
+    table.setAttribute('aria-labelledby','helpTitle');
+    table.setAttribute('role','table');
+    const head = table.createTHead(), content = table.createTBody();
+    for (const section of [head,content]) section.setAttribute('role','rowgroup');
+    const header = head.insertRow();
+    header.setAttribute('role','row');
+    for (const label of columns) {
+      const th = document.createElement('th');
+      th.scope = 'col';
+      th.setAttribute('role','columnheader');
+      th.textContent = label;
+      if (columns===workloadColumns)
+        th.style.width = ['15%','17%','17%','13%','16%','22%'][header.cells.length];
+      header.append(th);
+    }
+    for (const values of rows) {
+      const tr = content.insertRow();
+      tr.setAttribute('role','row');
+      values.forEach((value, i) => {
+        const cell = document.createElement(i?'td':'th');
+        if (!i) cell.scope = 'row';
+        cell.setAttribute('role',i?'cell':'rowheader');
+        const label = document.createElement('span');
+        label.setAttribute('aria-hidden','true');
+        label.textContent = columns[i];
+        cell.append(label);
+        addCellText(cell,value);
+        tr.append(cell);
+      });
+    }
+    return table;
+  }
+  function showWorkloads(name) {
+    showPage(name,'matrix');
+    input.value = '';
+    const nav = document.createElement('div');
+    nav.className = 'helpRelated';
+    nav.append(topicButton(original,'← Back to '+topics[original][0]));
+    for (const id of ['apps','gitops','restart','helm'])
+      if (id!==original) nav.append(topicButton(id));
+    reference.append(nav);
+    function paragraph(text) {
+      const p = document.createElement('p');
+      addCellText(p,text);
+      reference.append(p);
+    }
+    paragraph(workloadGuide[0]);
+    const table = helpTable(workloadColumns,workloadRows);
+    const picker = document.createElement('select');
+    picker.style.maxWidth = '100%';
+    picker.add(new Option('Choose a workload or controller',''));
+    workloadRows.forEach(([kind],i) => picker.add(new Option(kind,String(i))));
+    // A keyboard user can arrow through choices without losing focus.
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.textContent = 'Go to row';
+    jump.disabled = true;
+    picker.addEventListener('change',() => { jump.disabled = picker.value===''; });
+    jump.addEventListener('click',event => {
+      event.stopPropagation();
+      const row = table.tBodies[0].rows[Number(picker.value)];
+      row.tabIndex = -1;
+      row.style.scrollMarginTop = (table.tHead.offsetHeight+8)+'px';
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'start'});
+    });
+    const label = document.createElement('label');
+    label.append('Jump to ',picker);
+    const tools = document.createElement('div');
+    tools.className = 'helpRelated';
+    tools.append(label,jump);
+    reference.append(tools);
+    workloadGuide.slice(1).forEach(paragraph);
+    reference.append(table);
+    const h = document.createElement('h3');
+    h.textContent = 'Check the policy and the test scope';
+    reference.append(h);
+    workloadNotes.forEach(paragraph);
+  }
   function showReference(id, hits) {
     const {group, name, intro, rows, notes=[]} = references[id];
     showPage(group+' · '+name,'parameters');
@@ -1404,6 +1528,8 @@
     back.className = 'helpRelated';
     back.append(topicButton(current, '← Back to '+topics[current][0]),
       navButton('parameters','','All parameters'));
+    if (name==='Workload owners and reconcilers' || name==='Application controls')
+      back.append(topicButton('workloadMatrix'));
     reference.append(back);
     if (group==='Helm chart' || group==='Helm installation') {
       const note = document.createElement('p');
@@ -1421,37 +1547,7 @@
         navButton('reference',id,'Show all '+rows.length));
       reference.append(filter);
     }
-    // Keep the native table structure when narrow screens stack the cells.
-    const table = document.createElement('table');
-    table.setAttribute('aria-labelledby','helpTitle');
-    table.setAttribute('role','table');
-    const head = table.createTHead(), content = table.createTBody();
-    for (const section of [head,content]) section.setAttribute('role','rowgroup');
-    const header = head.insertRow();
-    header.setAttribute('role','row');
-    for (const label of columns) {
-      const th = document.createElement('th');
-      th.scope = 'col';
-      th.setAttribute('role','columnheader');
-      th.textContent = label;
-      header.append(th);
-    }
-    for (const values of hits || rows) {
-      const tr = content.insertRow();
-      tr.setAttribute('role','row');
-      values.forEach((value, i) => {
-        const cell = document.createElement(i?'td':'th');
-        if (!i) cell.scope = 'row';
-        cell.setAttribute('role',i?'cell':'rowheader');
-        const label = document.createElement('span');
-        label.setAttribute('aria-hidden','true');
-        label.textContent = columns[i];
-        cell.append(label);
-        addCellText(cell,value);
-        tr.append(cell);
-      });
-    }
-    reference.append(table);
+    reference.append(helpTable(columns,hits || rows));
     if (notes.length) {
       const heading = document.createElement('h3');
       heading.textContent = 'Usage notes';
@@ -1468,6 +1564,7 @@
   function showTopic(key) {
     const [name, intro, how, limit] = topics[key];
     current = key;
+    if (key==='workloadMatrix') return showWorkloads(name);
     showPage(name,'topic');
     const quick = references.flatMap(({group, name, topics}, id) =>
       topics.includes(key) ? [navButton('reference',id,group==='CLI'?'CLI · '+name:name)] : []);
@@ -1477,6 +1574,9 @@
       label.textContent = quick.length===1 ? 'Parameter table' : 'Parameter tables';
       quick.unshift(label);
     }
+    if (['start','support','discovery','helm','apps','scale','scaleName','owners','gitops',
+         'switch','verify','restart','evictions','offline','online'].includes(key))
+      quick.unshift(topicButton('workloadMatrix'));
     find('.helpQuick').replaceChildren(...quick);
     find('section h3').textContent = key==='terms' ? 'Common terms' :
       key==='support' ? 'Which procedure to use' : 'What to do';
