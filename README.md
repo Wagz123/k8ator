@@ -6,6 +6,8 @@ Use [GitHub tag `v0.2.1-beta.1`](https://github.com/Wagz123/k8ator/releases/tag/
 
 **Vendor-independent storage migration for Kubernetes.** Move application data between compatible StorageClasses or manually provisioned persistent volumes (PVs) and persistent volume claims (PVCs) within one cluster. The source and destination can use different storage vendors.
 
+**Your app keeps using the same PVC name after migration.** K8ator copies [eligible labels and annotations](https://k8ator.deduplicated.space/docs/cutover/#pvc-and-pv-metadata-preservation) from the original PVC to its replacement in the same namespace. It also merges eligible labels and annotations from the source PV into the destination PV.
+
 K8ator 0.2.1-beta.1 supports up to **200 PVCs per migration plan**. This enforced limit reflects how many claims we can currently validate together in the lab. We plan to raise it as testing expands.
 
 K8ator focuses on **container workloads**. We haven’t tested K8ator with KubeVirt virtual machines. KubeVirt provides its own [volume migration mechanisms](https://kubevirt.io/user-guide/storage/volume_migration/). Check the requirements for your KubeVirt version and storage configuration.
