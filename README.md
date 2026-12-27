@@ -1,6 +1,6 @@
 # K8ator
 
-**K8ator 0.2.1-beta.1** is still undergoing testing. Start with disposable data in an isolated environment. This build has not been qualified for production use.
+**K8ator 0.2.1-beta.1** is still undergoing testing. Try it in your test cluster before using it with production workloads.
 
 Use [GitHub tag `v0.2.1-beta.1`](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.1) and version `0.2.1-beta.1` for the Helm chart and container images. [Start with one Helm command](#quickstart) or [choose limited access](#choose-access-before-installing).
 
