@@ -27,7 +27,37 @@ K8ator coordinates the copy, checks the destination and switches the application
 
 **Install for the migration window, then remove it.** K8ator is designed to run temporarily. Keep it available while you verify application reads and writes, decide whether to accept the migration or recover, and finish any remaining operations. The migrated application uses its Kubernetes storage directly after handoff. [Follow the removal checklist](deploy/helm/k8ator/README.md#safe-removal) before uninstalling.
 
-[Documentation](https://k8ator.deduplicated.space/) · [Downloads](https://github.com/Wagz123/k8ator/releases/tag/v0.2.0) · [Issues](https://github.com/Wagz123/k8ator/issues)
+[Quickstart](#quickstart-for-an-administrator) · [Documentation](https://k8ator.deduplicated.space/) · [Downloads](https://github.com/Wagz123/k8ator/releases/tag/v0.2.0) · [Issues](https://github.com/Wagz123/k8ator/issues)
+
+## Quickstart for an administrator
+
+Try a read-only plan preview with K8ator 0.2.0 Beta 1. Use disposable data, a trusted workstation, Helm with OCI support and `kubectl`. Run `kubectl config current-context` and confirm the intended test cluster first. You need permission to install the chart and forward the controller port.
+
+**Find your app's namespace.** Run `kubectl get pvc -A`. Find a storage claim (PVC) your app uses with status `Bound`. Read the **NAMESPACE** column on that row. Stop if you cannot identify it.
+
+**The names `ledger` and `invoices` are made-up examples of application namespaces.** Neither is a K8ator component or a custom resource definition (CRD). Do not create them for this guide. Replace every `ledger` in commands and YAML with your actual namespace. If you add a second namespace, replace `invoices` with its real name too. Keep `k8ator-system` separate for the controller.
+
+**Install once.** Already have K8ator? Skip the install command and [add namespaces to the same release](https://k8ator.deduplicated.space/docs/helm/#8-change-values-or-upgrade) with an upgrade that keeps the full list and other settings. One controller can watch many trusted app namespaces. Each plan uses one.
+
+The preview does not move data. Installing the controller grants it permission to change storage and workloads. Use only a trusted application namespace and review the permissions below before installing.
+
+```bash
+helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.0 --namespace k8ator-system --create-namespace --set 'watchNamespaces[0]=ledger' --wait
+```
+
+This installs the temporary controller in `k8ator-system`. Your app stays in its own existing namespace. Your administrator access is enough. No values file, extra login or `operators` entry is needed.
+
+Once Helm reports success, keep this second command running on your workstation.
+
+```bash
+kubectl -n k8ator-system port-forward --address 127.0.0.1 deployment/k8ator-controller 18082:8080
+```
+
+Open <http://127.0.0.1:18082/> on the same machine. Keep this private. Anyone who can reach this connection can operate the controller.
+
+In **Inventory**, select one known source PVC and choose **Plan migration (1)**. Set **Destination type** to **StorageClass**, choose an approved **Target StorageClass** and enter an unused staging name. Choose **Review 1 PVC**. **Stop at review.** Check the source, destination and app. Do not approve, provision, schedule or start anything in this exercise. Press Ctrl+C to close the connection. The installation stays in the cluster.
+
+[Illustrated Quickstart](https://k8ator.deduplicated.space/docs/quickstart/) · [Restricted operator access](https://k8ator.deduplicated.space/docs/helm/) · [Safe removal](https://k8ator.deduplicated.space/docs/retirement/)
 
 ## Before you move data
 
@@ -37,13 +67,15 @@ The web console lets you inspect claims and their owners, review storage capabil
 
 ## Install 0.2.0
 
-Start with the steps below or use the [chart guide](deploy/helm/k8ator/README.md) for the same installation with the full settings reference.
+**Alternative first install with a values file.** Use this path if you want to review a local package or name a dashboard operator. If you used the Quickstart, skip this installation. To change an existing release, use the [upgrade guide](https://k8ator.deduplicated.space/docs/helm/#8-change-values-or-upgrade).
 
 ### 1. Check the cluster and the people who need access
 
 Use a trusted workstation with Bash, Helm 3 with OCI registry support or Helm 4, a compatible `kubectl` and GNU `sha256sum`. Use a new private working directory. Keep the same directory throughout. You need access to GitHub Container Registry (GHCR) to download the chart, and the cluster needs to pull the images. For an isolated network, see [offline installation](https://k8ator.deduplicated.space/docs/disconnected/).
 
-A Helm **chart** is the installation package. A **release** is one installation of it. This example installs one release named `k8ator` in a dedicated namespace called `k8ator-system`. Its controller coordinates migrations in `ledger`, an **existing** namespace containing a disposable app and its storage. Your app stays there. Replace `ledger` throughout with your test namespace. Check with the cluster owner that no other controller manages it.
+A Helm **chart** is the installation package. A **release** is one installation of it. Run `kubectl get pvc -A`. Find your app’s Bound claim and read its **NAMESPACE** column. The sample names `ledger` and `invoices` stand for existing app namespaces. Replace them throughout the examples.
+
+This example installs one release named `k8ator` in a dedicated namespace called `k8ator-system`. Its controller coordinates migrations in `ledger`, an **existing** namespace containing a disposable app and its storage. Your app stays there. Replace `ledger` throughout with your test namespace. Check with the cluster owner that no other controller manages it.
 
 As the installer, check where commands will run. Stop if the context points at the wrong cluster or if you cannot confirm the namespace and storage.
 
