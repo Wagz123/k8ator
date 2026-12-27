@@ -7,28 +7,28 @@
   const topics = {
     start: [
       "Your first migration",
-      "K8ator is designed for temporary installation during a migration project. After verification and recovery work is complete, use the safe removal checklist to uninstall it. For practice, use a disposable app such as invoices with one ext4 or XFS claim. Before moving real data, test a backup, confirm the target class and agree on downtime.",
+      "K8ator is designed for temporary installation during a migration project. Use the safe removal checklist after verification and recovery decisions. Practice on a disposable app such as invoices with one ext4 or XFS filesystem. A claim (PVC) is the name the app uses to find its storage. Test a backup, confirm your destination and agree on downtime.",
       [
         "1. Find the app • In Inventory search for invoices. Check the namespace and open the claim name to see its disk and consumers. Select the claim or choose Select workload. Check the count and choose Plan migration.",
         "2. Choose new storage • For one claim, leave Destination type at StorageClass. Select the approved Target StorageClass, keep automatic creation checked and leave Staging PVC blank. For several claims use Apply to checked, then review every row.",
         "3. Choose downtime • Use One-pass copy to stop the app for the whole move or Two-stage copy to copy first while the app runs. Check link preservation, temporary storage and any schedule. For direct cloning, leave the snapshot class blank.",
-        "4. Plan shutdown • Choose Have K8ator stop an app and check the workload, or stop it yourself. Include every other writer and any service that could restart the app. For one pass, stop manual writers before copying.",
+        "4. Plan shutdown • Find all apps or Pods that can change data on the volume. These are writers. Choose Have K8ator stop an app for an eligible workload or stop it yourself. Include background jobs and clients outside the cluster. Prevent scheduled starts and automatic restarts. For one pass, stop everything you manage manually before copying.",
         "5. Review and start • Choose Review. Check both volumes, shutdown and timing. If asked, approve the claims and review again. Read the Start or Schedule action before confirming. Keep the page open until submission and save the namespace and run ID.",
-        "6. Finish the switch • One pass includes the switch. For two stages use Run history → Open run. When the online copy is ready, stop manual writers before the scheduled time. For an unscheduled switch, stop them and choose Start final sync & switch.",
+        "6. Finish the switch • One pass includes the switch. For two stages open Run history → Open run. Stop any remaining sources of changes you control before the scheduled switch. For an unscheduled switch, stop them before choosing Start final sync & switch.",
         "7. Check and restart • After the switch, choose Verify data. When every claim passes, choose Restart workloads or Resume reconciliation if offered. Start apps you stopped. Read an existing record and test a new write."
       ].join('\n'),
-      "Use empty, dedicated storage. Keep writers stopped through verification. For shared folders, local disks on different nodes or virtual machines, see What’s supported first. Do not uninstall while runs, schedules, checks or application holds remain open."
+      "Use empty, dedicated storage. Keep apps and other writers stopped through verification. A later write to the old volume can be lost at the switch. Check support first for shared folders and local disks on different nodes. K8ator has not been tested with KubeVirt. Keep K8ator installed while runs, schedules, checks or application holds remain open."
     ],
     support: [
       "Supported resources and limits",
-      "K8ator moves data between compatible claims inside one Kubernetes cluster. Inventory can show storage that cannot be moved. Check permissions, driver capabilities and placement before choosing a method.",
+      "K8ator moves data between compatible claims inside one Kubernetes cluster. Seeing a claim in Inventory does not mean it can move. Check the storage driver, permissions and where the app can run. Identify all apps or Pods that can change data on the volume, including background jobs. These are writers.",
       [
         "Files • Plan up to 200 claims in one namespace. Pair ext4 or XFS disks, compatible NFS volumes or qualified shared filesystems. Keep one direction per group. Grouped one-pass file copies need CSI storage.",
-        "Disks • Plan a raw block claim individually in the dashboard. Use one pass with all writers stopped. For manual storage, choose a compatible bound claim or reserve an available volume.",
+        "Disks • Plan a raw block claim individually in the dashboard. Use one pass with all apps, jobs and outside clients stopped. For manual storage, choose a compatible bound claim or reserve an available volume.",
         "Separate procedures • Open the source claim for a Kubernetes-only SMB pair or local volumes pinned to different nodes. Both require administrator preparation.",
-        "Applications • Choose approved shutdown actions. Coordinate external writers, scheduled jobs and controllers that could recreate the application. Review future replicas with the app owner."
+        "Applications • Coordinate shutdown with the owners of scheduled jobs, clients outside the cluster and services that can restart the app. Check which storage future copies of the app will use."
       ].join('\n'),
-      "K8ator uses Kubernetes APIs and Pods. It cannot manage storage servers, repair nodes, fence external clients or edit Git repositories. Live KubeVirt migration and arbitrary network paths are outside this dashboard."
+      "K8ator uses Kubernetes APIs and Pods. It cannot manage storage servers, repair nodes, block outside clients or edit Git repositories. KubeVirt virtual machines are untested with K8ator. The dashboard cannot migrate arbitrary network paths."
     ],
     terms: [
       "Storage terms in plain language",
@@ -37,10 +37,10 @@
         "PVC • The named request for storage that the app uses.",
         "PV • The volume record that points to the real disk or shared folder. Bound means Kubernetes connected the two.",
         "StorageClass • A recipe for providing storage. CSI is the standard interface Kubernetes uses to talk to storage drivers.",
-        "Writer • Anything that can change the data. A replica is one running copy of an app.",
+        "Writer • Apps or Pods that can change data on the volume are writers. Background jobs and computers outside the cluster can write too. A replica is one running copy of an app.",
         "Filesystem • The way files are organized on disk. Linux examples include ext4 and XFS.",
         "RWO • ReadWriteOnce. One computer can mount the disk for writing, even when several parts of an app run there.",
-        "RWOP and RWX • One Pod can use a ReadWriteOncePod claim. ReadWriteMany allows writers on multiple nodes.",
+        "RWOP and RWX • One Pod can use a ReadWriteOncePod claim. ReadWriteMany allows apps on several nodes to change files.",
         "ACL • An access control list describes who can do what with a file or folder.",
         "NFS and SMB • Two ways to share files over a network. Each has different access rules.",
         "Helm • A tool for installing and configuring applications in Kubernetes.",
@@ -64,8 +64,8 @@
     ],
     inventory: [
       "Storage inventory",
-      "Each row is a named request for storage, also called a claim or PVC. You may see one claim under several apps. Counts at the top describe the full inventory.",
-      "Open a name to inspect it. Check a box to include the claim in a plan. Refresh to get current information. Choose Plan migration to set destinations.",
+      "Each row shows a persistent volume claim (PVC), the named request an app uses to find its storage. Several apps can use one claim. Counts at the top cover the full inventory.",
+      "For your first check, open a claim by name. Compare its namespace and volume with the installer’s records. Refresh to update the list. Only select a claim and choose Plan migration once you know which storage should move.",
       "Only visible namespaces are listed. If the list looks incomplete, clear filters and check controller access. Local staging mode shows worker reports in Run history."
     ],
     claims: [
@@ -100,9 +100,9 @@
     ],
     security: [
       "Console security and permissions",
-      "Treat the console as privileged. Anyone who can submit work can affect application availability and data across the controller’s configured scope.",
+      "The dashboard can stop apps and change their storage across every namespace watched by this controller. Treat access like an administrator login.",
       [
-        "Connect locally • Open a loopback port forward on a trusted workstation. Keep it private and close it when done. Without consoleUsers, other processes that reach the forward can operate the console.",
+        "Connect locally • A port forward connects your computer to the dashboard. Use kubectl port-forward with address 127.0.0.1 on a trusted computer. By default any user or program that can reach this connection can operate the dashboard. Press Ctrl+C in that terminal to close it. This does not cancel a migration.",
         "Separate responsibilities • operators controls who can open the forward through the chart’s grants. Optional consoleUsers adds a login for named users. All signed-in operators have the same migration scope.",
         "Review access • The controller can create Pods, change storage bindings and manage approved workloads. Limit access to the controller and watched namespaces, including who can create Pods or use powerful worker accounts."
       ].join('\n'),
@@ -110,12 +110,12 @@
     ],
     helm: [
       "Helm settings and installation checks",
-      "Helm values are settings for the administrator installing K8ator. Ask which are enabled before planning. The dashboard cannot enable them.",
+      "Helm installs a package called a chart. Its values file tells the controller which namespaces to watch and who can open the dashboard. Ask the installer to confirm the settings. You cannot change them from this screen.",
       [
-        "Scope • Install the controller separately. Set watchNamespaces to existing trusted workload namespaces. Use one scheduler per workload namespace. Review operators, consoleUsers and workloadPolicies for login and application control.",
-        "Storage • Use stateStorageClass for scratch space when needed, including classless targets. cloneDrivers approves temporary CSI copies. sharedFilesystems lists qualified kernel filesystems. Each pair still needs live checks.",
-        "Capacity • parallelDrivers approves drivers for concurrent copies. parallelCopies limits a plan. copyBudget shares copy and switch capacity across plans. bulkVolumeInventory permits wider volume listings for large plans.",
-        "Optional workflows • Review worker permissions, image access and the dedicated SMB coordinator separately. Rehearse each profile with disposable storage before using application data."
+        "Scope • Install one controller in a dedicated namespace such as k8ator-system. List existing app namespaces such as ledger in watchNamespaces. Keep the controller namespace off that list. No second controller should manage the same apps.",
+        "Access • Run kubectl auth whoami on the right cluster. For a User entry under operators, use the exact Username. The chart lets that user open the dashboard for every watched namespace. Review consoleUsers for optional login and workloadPolicies for app control.",
+        "Storage • Ask the installer about stateStorageClass for temporary space, cloneDrivers for temporary copies and sharedFilesystems for approved shared storage. Check each source and destination even when these options are set.",
+        "Capacity • parallelDrivers approves drivers for concurrent copies. parallelCopies limits one plan. copyBudget shares capacity across plans. bulkVolumeInventory allows wider volume listings. Review worker permissions, image access and any SMB coordinator before a disposable trial."
       ].join('\n'),
       "Before an upgrade, finish or safely stop older work, preserve the original release and journals, and review rendered permissions. Keep one scheduler version active. Never discard a schedule or change a running plan’s images to force a retry."
     ],
@@ -161,7 +161,7 @@
       "Volume and access modes",
       "Filesystem provides files and folders. Block gives the app direct access to a disk. The access code describes who may mount it.",
       "RWO allows writes from one node, possibly by several pods. RWOP restricts use to one pod. RWX allows writes from several nodes. ROX allows read-only access from several nodes.",
-      "Keep the same volume mode. Pair disks using RWO or matching single-pod RWOP on CSI ext4 or XFS. Pair supported shares using matching RWO or RWX. See the shared filesystem checks for compatible types. A disk and an NFS share require RWO. Run block copies individually. A writable mount is a possible writer even if the app looks idle."
+      "Keep the same volume mode. Pair disks using RWO or matching single-pod RWOP on CSI ext4 or XFS. Pair supported shares using matching RWO or RWX. See the shared filesystem checks for compatible types. A disk and an NFS share require RWO. Run block copies individually. An idle app may still change files if its mount allows writes."
     ],
     capacity: [
       "Capacity and requested size",
@@ -179,7 +179,7 @@
       "Workloads and consumers",
       "A workload is an application managed by Kubernetes. A consumer is a pod that attaches the claim. The owner can start new pods after you stop one.",
       "Check each owner, pod and node. Review regular, startup and temporary containers. Coordinate every app that might write, including clients outside Kubernetes.",
-      "Unmounted means no visible pod is using the claim. It cannot rule out outside writers, scheduled jobs or a controller that starts a replacement."
+      "Unmounted means no visible Pod is using this claim. A scheduled job can start later, a controller can replace a Pod and a computer outside the cluster can still change shared files."
     ],
 
     inspector: [
@@ -323,31 +323,31 @@
     ],
     unixNfs: [
       "Move files to or from a network share",
-      "NFS is a shared folder on a network. Use the managed plan for compatible, dynamically provisioned CSI storage. K8ator checks Kubernetes workloads in this cluster. Have the administrator exclude outside writers throughout migration and verification.",
+      "NFS is a shared folder on a network. Use the managed plan for compatible, dynamically provisioned CSI storage. K8ator checks Kubernetes workloads in this cluster. Have the administrator block other computers from changing the files throughout migration and verification.",
       [
         "Choose pairs • Use matching RWO or RWX for two NFS shares. Pair an ext4 or XFS disk and NFS share only with RWO. Use one direction per plan. Choose whole, hard-mounted exports with AUTH_SYS, matching numeric owners, suitable root access and no hidden rules.",
         "Choose permissions • Use ordinary Unix modes only when there are no links or access lists. For links or Linux ACLs, select Preserve links and Linux POSIX access lists. For two NFSv4 shares with the same identity mapping, the native option preserves ordered rules and hard links. It rejects symbolic links and separate audit lists.",
         "Other shared filesystems • Choose approved shared POSIX storage only for two independent, qualified kernel mounts with compatible Linux access lists. This profile checks links and root attributes.",
-        "Confirm • After binding, confirm both permissions and writer exclusion. Choose one pass or finish a two-stage copy with writers stopped. Verify data before restarting."
+        "Confirm • Once storage is connected, confirm permissions and check who can still change the files. Stop those apps and clients before a one-pass copy or final sync. Verify data before restarting."
       ].join('\n'),
       "Ask about file owner access and a temporary state storage class. Custom security labels, special files and temporary clones are unsupported here. Check NFSv4.2 support when application attributes must survive. K8ator cannot translate permission models or change server rules."
     ],
     method: [
       "Choose how long the app can be offline",
-      "One pass copies all data during downtime. A two-stage move copies most data while the app is running, then finishes during downtime.",
+      "One pass keeps the app offline for the full copy. Two stages let an eligible app use the source during the first copy. Stop it for the final comparison, copy of changes and switch. The new volume can be out of date until that step.",
       "Use two stages for compatible filesystems when downtime matters. Choose one pass if a live read is unsafe or the source is a raw device. If a method is unavailable, check the reason under Copy method.",
-      "Both methods need all writers stopped for the final check. Time for scanning, verification, switching and restarting can be substantial even if little data changed."
+      "Both methods require downtime. Stop all apps, scheduled jobs and outside clients that could change data before the final copy. Keep them stopped through verification. Scanning and restarting can take time even when few files changed."
     ],
     online: [
       "Two-stage copy",
       "The first pass reads the source while the app runs. Changes made during the copy are checked again before switching.",
-      "Start the staged copy. Open it in Run history. Copy changes refreshes a completed online pass. Before the scheduled start or before choosing Start final sync & switch, stop every manual writer.",
+      "Start the staged copy. Open it in Run history. Copy changes refreshes a completed online pass. Before the scheduled start or before choosing Start final sync & switch, stop every app, job or client you manage yourself.",
       "A compatible active RWO source can share the app’s node. RWOP and disks needing an isolated read require approved temporary copies. Compatible RWX shares can use a read-only first pass. Use the separate SMB workflow for SMB. Check storage pool space as the app writes. Deleted clones can still consume backend capacity."
     ],
     offline: [
       "One-pass copy",
       "The application is stopped for the entire transfer. This can be simpler when downtime is acceptable.",
-      "Arrange a maintenance window. Set who stops writers. Start or schedule the migration. Wait through copy and independent verification before allowing writes.",
+      "Agree on who stops each app, job and outside client. Prevent automatic restarts. Stop anything you manage yourself before the copy starts, even for a scheduled migration. Wait for independent verification before allowing writes.",
       "Raw disks move individually. For grouped one-pass copies use compatible CSI filesystems and a managed controller. A failed transfer can leave a partial destination."
     ],
     links: [
@@ -373,7 +373,7 @@
       "Schedule a start time",
       "For one pass, schedule the entire copy and switch. For two stages, the first copy starts now and the scheduled time applies to the final sync and switch.",
       [
-        "Choose a future time in the browser’s local time zone. Check the displayed time in review, especially across daylight saving changes. Allow for binding, checks and the first pass. Stop manual writers before the window opens.",
+        "Choose a future time in the browser’s local time zone. Check the displayed time in review, especially across daylight saving changes. Allow for binding, checks and the first pass. Stop the apps, jobs and clients you manage yourself before the window opens.",
         "Check Run history • A saved schedule can run after you leave this page. An existing group run waits for readiness. A separately scheduled Job may show Checking scheduled start, Confirming Job submission and Watching submitted Job."
       ].join('\n'),
       "The 15-minute window limits when work may start. It does not limit downtime or guarantee completion. Check the saved status before retrying a missed start. Verification and restart still need your attention."
@@ -385,7 +385,7 @@
         "Pending run • Enter a new future local time and choose Reschedule when available. Cancelling a pending one-pass schedule cancels the run. Cancelling a staged switch keeps the online copy. Start final sync & switch replaces a later schedule and starts now.",
         "Pending Job • Use Cancel schedule while offered. Confirm cancellation or expiry and recheck the bindings before making a fresh plan. A schedule change cannot stop an active Job or undo a switch."
       ].join('\n'),
-      "If submission is uncertain or the Job is missing, preserve the schedule, journal and both copies. Have an administrator compare the recorded attempt and Job UID with the cluster. Never create a replacement Job by hand. Keep writers stopped if cutover began."
+      "If submission is uncertain or the Job is missing, preserve the schedule, journal and both copies. Have an administrator compare the recorded attempt and Job UID with the cluster. Never create a replacement Job by hand. Keep apps, jobs and outside clients stopped if cutover began."
     ],
     auto: [
       "Automatically create staging claims",
@@ -395,9 +395,9 @@
     ],
     apps: [
       "Applications and GitOps",
-      "Writers are anything that can change the app’s data. Kubernetes runs copies of apps called replicas. Pausing a manager prevents it from making changes. It does not stop an app that is already running.",
-      "For a single supported app, choose Have K8ator stop an app and check its name. With several apps use the rows to delegate each stop to K8ator or keep it manual. For one pass, stop manual writers before the copy starts. For two stages, stop them just before final sync.",
-      "If another service restarts stopped apps, arrange to pause it first. Keep all other writers stopped until Verify data succeeds. Stopping an app affects every volume it uses."
+      "Find apps or Pods that can change data on the volume. These are writers. Include background jobs and clients outside Kubernetes. A replica is one running copy of an app. GitOps tools can recreate replicas from settings in Git. Pausing a tool does not stop copies already running.",
+      "For a single supported app, choose Have K8ator stop an app and check its name. With several apps use the rows to delegate each stop to K8ator or keep it manual. For one pass, stop the apps, jobs and clients you manage yourself before the copy starts. For two stages, stop them just before final sync.",
+      "Pause services that might restart the app. Keep all other writers stopped until Verify data succeeds. Stopping an app affects every volume it uses."
     ],
     scale: [
       "Stop an application automatically",
@@ -409,13 +409,13 @@
       "Which workload to stop",
       "This identifies the application controller that should have zero running copies during the switch.",
       "Select the owner shown in the inspector. When asked for a Deployment name, enter just the name, such as orders, without the namespace or Deployment/ prefix.",
-      "Verify the controller and namespace. Stopping a Deployment takes all of its replicas offline. Check for other writers separately."
+      "Verify the controller and namespace. Stopping a Deployment takes all of its replicas offline. Check separately for jobs, other apps and outside clients that can change these volumes."
     ],
     gitops: [
       "Suspend GitOps or an operator",
       "A manager can recreate stopped apps or restore an old storage setting. Pausing it is separate from stopping the app.",
       "Select the approved workload. Coordinate any other managers with their owners. Before resuming, check the desired class for future replicas and update repository configuration separately. After verification choose the restart or reconciliation action offered.",
-      "workloadPolicies can authorize a HelmRelease or a compatible Kubernetes operator. K8ator cannot write Git or automatically update a Git-backed Application or Kustomization. Resuming reconciliation can start writers immediately."
+      "workloadPolicies can authorize a HelmRelease or a compatible Kubernetes operator. K8ator cannot write Git or automatically update a Git-backed Application or Kustomization. Resuming reconciliation can immediately restart apps that change the data."
     ],
     copySharing: [
       "Concurrent copies",
@@ -434,26 +434,26 @@
     ],
     block: [
       "Raw block devices and destination size",
-      "A block claim exposes a disk directly. Every sector can contain data. Choose one raw source in the dashboard and use a one-pass copy with all writers stopped.",
+      "A block claim exposes a disk directly. Every sector can contain data. Choose one raw source in the dashboard and use a one-pass copy with all apps, jobs and outside clients stopped.",
       [
         "Size • Prefer Require the same size. For an approved larger disk, choose Zero and verify extra space. K8ator clears and reads back the extra bytes. This destroys any previous contents and does not grow a filesystem.",
         "Verification • The copy worker compares the entire disk. Separate readers check access and sample sectors through the original claim name after switching and again before an approved restart. Keep the app stopped until the current check passes.",
         "Access • Confirm the worker can open both devices. For root-only devices, ask an administrator to review the optional rawDeviceOwnerNamespaces setting."
       ].join('\n'),
-      "Smaller targets, incompatible logical sectors and uncertain disk identities are refused. Stop or fence all external users of a manual iSCSI disk. For local devices on different nodes, use the two-node procedure."
+      "Smaller targets, incompatible logical sectors and uncertain disk identities are refused. Stop outside clients or have the storage administrator block their access to the manual iSCSI disk. For local devices on different nodes, use the two-node procedure."
     ],
     rawRecovery: [
       "Raw disk waits and interrupted writes",
       "An unresponsive disk can still complete a write. Keep applications stopped. Preserve both disks, the Job, coordinator record, copy Pod and journal.",
       [
-        "Waiting for disk I/O • The worker has reported no progress for four minutes. Check Pod events and CSI health. Allow the original worker to continue if storage recovers. A replacement coordinator in the same Job can resume watching that writer once after identity checks.",
+        "Waiting for disk I/O • The worker has reported no progress for four minutes. Check Pod events and CSI health. Allow the original worker to continue if storage recovers. A replacement coordinator in the same Job can resume watching that same disk-copy worker once after identity checks.",
         "Interrupted copy • After a qualifying device error and confirmed release of both disks, one authorized replacement can verify the full source and rewrite the entire target from the first sector. A mismatch or another error stops recovery.",
         "Failed disk check • Wait for any active retry. If ownership is unknown, ask the administrator to inspect the Job. After resolving a failure before restart, Retry disk check and restart can start the application immediately if the new read passes."
       ].join('\n'),
-      "Never use a byte count as a resume point. Do not force a detach or start another writer. K8ator cannot reconnect a disk or repair a node. Ask the platform administrator to resolve persistent attachment failures."
+      "Never use a byte count as a resume point. Do not force a detach or start another writer (a process that changes the disk). K8ator cannot reconnect a disk or repair a node. Ask the platform administrator to resolve persistent attachment failures."
     ],
     fence: [
-      "Confirm external writers have stopped",
+      "Check that other computers have stopped writing",
       "An iSCSI LUN is a disk another machine can access across the network. Kubernetes may not know about those machines.",
       "Have the storage administrator stop other clients or block their write access. Check this box only once they confirm it is safe. Keep that protection in place through verification.",
       "The checkbox records your confirmation. It cannot disconnect another machine. If you are unsure, leave it clear and stop the migration."
@@ -486,7 +486,7 @@
       "Plan a snapshot or restored claim",
       "A snapshot captures a volume at one moment. These tools prepare instructions for an administrator to create a separate read-only source for the first copy.",
       "Choose Plan snapshot and download the file. Have the administrator apply it. When ready, plan the restored claim using the same run ID. After it binds, choose Verify restored binding and supply both IDs.",
-      "Downloading a plan creates nothing. Drivers must match and the restored disk must be distinct and large enough. Stop writers and compare against the original before switching."
+      "Downloading a plan creates nothing. Drivers must match and the restored disk must be distinct and large enough. Stop apps, jobs and clients that can change the source and compare against the original before switching."
     ],
     snapClass: [
       "VolumeSnapshotClass",
@@ -510,7 +510,7 @@
       "Download a binding receipt",
       "A binding receipt records the exact source and destination claims and disks for a private storage move.",
       "Choose a dedicated, already bound destination in the same namespace. Enter a unique run ID and download the receipt. Give it to the trusted administrator who registers that pair with the private executor.",
-      "This file starts no work. Both identities will be checked again. Keep outside writers stopped during transfer. Never use the receipt for a replacement volume."
+      "This file starts no work. Both identities will be checked again. Keep outside clients from changing the data during transfer. Never use the receipt for a replacement volume."
     ],
     portableSmb: [
       "Portable SMB migration",
@@ -569,7 +569,7 @@
       "These disks belong to different computers. A single copy worker cannot mount both. A private executor coordinates the transfer.",
       [
         "Choose two bound RWO claims in the same namespace on distinct nodes. Confirm an empty destination. For files use dedicated, retained, classless ext4 or XFS directories of equal capacity. For raw devices choose the size policy. Check both claims have opted in and the destination’s k8ator.example/stream-target annotation matches the run ID.",
-        "Download the binding receipt and have the operator register the transfer. Stop consumers on both sides and prevent other writers from accessing the storage. Keep them stopped through verification and release."
+        "Download the binding receipt and have the operator register the transfer. Stop consumers on both sides and block access from other apps, jobs and outside clients. Keep them stopped through verification and release."
       ].join('\n'),
       "Check destination free space, file ownership and whether the application can run on the new node with its other volumes. Remove temporary protections only after a confirmed release. Never restart a partial transfer on top of unverified data."
     ],
@@ -599,18 +599,18 @@
         "When Check volumes is offered for a single pair, use an unused, bound target. K8ator probes it read-only. A running RWO or RWOP source on one node can be inspected using an approved temporary CSI clone. An active RWOP claim requires isolation.",
         "Allow time and space for an extra claim, a probe Pod and cleanup. Submission can repeat these checks. They do not queue a copy or stop the app."
       ].join('\n'),
-      "Inspect Pod events, quota and bindings if a probe or cleanup fails. Preserve any uncertain temporary claim and its volume. Never bypass finalizers. The final switch still requires stopped writers and a fresh comparison."
+      "Inspect Pod events, quota and bindings if a probe or cleanup fails. Preserve any uncertain temporary claim and its volume. Never bypass finalizers. The final switch still requires a fresh comparison while apps, jobs and outside clients are stopped."
     ],
     startRun: [
       "Start or schedule the move",
       "The action label tells you whether K8ator will create storage, start a copy now or record a future start.",
-      "Check the run ID and target list one last time. For an immediate offline move, stop manual writers first. After submission open Run history to follow the saved migration.",
+      "Check the run ID and target list one last time. For an immediate offline move, stop the apps, jobs and clients you manage yourself first. After submission open Run history to follow the saved migration.",
       "This action can create claims, overwrite destinations and interrupt apps. If the page loses connection, look up the original run before submitting another."
     ],
     after: [
       "What changes at cutover",
       "K8ator recreates the application’s original claim name on the destination disk. It gets a new UID. The staging name is consumed.",
-      "Keep writers stopped. Verify through the recreated claim names, then restart or resume as approved. Check reads and a test write through the application. Confirm backup coverage, class settings for future replicas and the retention decision with the storage owner.",
+      "Keep apps, jobs and outside clients stopped. Verify through the recreated claim names, then restart or resume as approved. Check reads and a test write through the application. Confirm backup coverage, class settings for future replicas and the retention decision with the storage owner.",
       "Keep the retained source until recovery is settled. It becomes stale as soon as new writes reach the destination. Switching back blindly can lose data."
     ],
     history: [
@@ -639,13 +639,13 @@
         "2. Switch PVC to reconnect the app’s original name.",
         "3. Release target only after the new connection has been checked. Refresh between steps."
       ].join('\n'),
-      "For a two-node move, leave manual writers stopped through release. Check the binding and start the application on the destination node after release. If blocked, retain both copies and have the operator inspect the executor record."
+      "For a two-node move, keep all apps and clients you manage stopped through release. Check the binding and start the application on the destination node after release. If blocked, retain both copies and have the operator inspect the executor record."
     ],
     progress: [
       "Copy and verification progress",
       "100% copied means the reported copy work finished. Verification, claim switching and application startup can still be pending.",
       [
-        "Read the next action above the counter. Online copy ready means the application is still using its source. After switching, the original names point to the new volumes. Leave writers stopped and follow the independent check for this storage type.",
+        "Read the next action above the counter. Online copy ready means the application is still using its source. After switching, the original names point to the new volumes. Leave apps, jobs and outside clients stopped and follow the independent check for this storage type.",
         "If progress stalls, note the claim, phase, last report and worker. Use Load run or reopen the same namespace and run ID in Run history. Follow the storage or raw disk recovery guidance for the displayed wait."
       ].join('\n'),
       "Completed work can reflect claim capacity while Logical volume data counts file contents. In local worker mode, a completed pass cannot establish whether an application switched. Never submit another run to refresh the display."
@@ -656,31 +656,31 @@
       [
         "Slots • Allocation is the plan’s share. Automatic limits are ceilings. Concurrent helpers shows the actual peak. A long copy slot wait can mean other pairs went first. Kubernetes slowdowns can lower new starts while active pairs finish. The low records the smallest limit. Limits recover gradually.",
         "Timing • Cluster requests include checks and saved progress. Switching claim names includes releasing, reserving, recreating and confirming bindings. Intervals overlap. A worker interruption can leave gaps.",
-        "Downtime • Compare Writer stop to rebind with Writer stop to readiness. For staged moves, use Copy changes near cutover to update the estimate. Allow for shutdown, another scan, verification, switch and restart."
+        "Downtime • Time starts when apps that can change the data stop. Compare Writer stop to rebind with Writer stop to readiness. For staged moves, use Copy changes near cutover to update the estimate. Allow for shutdown, another scan, verification, switch and restart."
       ].join('\n'),
       "A previous pass cannot guarantee downtime. If limits stay low, check API response times, admission delays, competing plans, storage latency and attachment capacity with the administrator."
     ],
     manage: [
       "Continue a saved run",
       "The available actions depend on the last saved step. They operate on the namespace and run ID above.",
-      "Load the latest record. Refresh staged data if useful. Stop manual writers, switch claims, verify the new connection, then restore the app or its manager when offered.",
+      "Load the latest record. Refresh staged data if useful. Stop the apps, jobs and clients you manage yourself, switch claims, verify the new connection, then restore the app or its manager when offered.",
       "Avoid starting a second run on the same storage. If anything failed, review storage and recovery before restarting an app."
     ],
     refresh: [
       "Refresh staged data",
       "Another online pass copies changes made since the previous pass. Your app continues using the original storage.",
       "Choose Copy changes before the outage to reduce the amount left to transfer. Wait until the pass completes and review its status.",
-      "This consumes storage resources. It does not switch claims or replace the final check with writers stopped."
+      "This consumes storage resources. It does not switch claims or replace the final check with all apps, jobs and outside clients stopped."
     ],
     switch: [
       "Final sync and switch",
       "This starts the part of a staged move that needs downtime. K8ator checks identities, compares the stopped data and reconnects the original names to verified storage.",
-      "Stop every manual writer. Check that automatic shutdown and any manager pause match the plan. Start final sync and keep writers stopped through verification.",
+      "Stop all apps, jobs and outside clients you are responsible for. Confirm that automatic shutdown and any paused managers match the plan. Start final sync. Prevent restarts until you have verified the new data.",
       "Even if zero bytes changed, the data and metadata must match again. If only some claims switch, keep the entire group stopped and inspect recovery."
     ],
     verify: [
       "Verify the new volumes",
-      "Keep every writer stopped. A separate reader checks the destination through the recreated application claim names. A completed transfer alone cannot authorize a restart.",
+      "Keep apps, jobs and outside clients stopped. A separate reader checks the new volume using the claim name the app will use. Copy completion alone does not tell you whether it is safe to restart.",
       [
         "For a managed filesystem, choose Verify data. Wait for all claims to match. A count such as 2 of 8 during setup means two read-only mounts are prepared. The reader still checks all eight volumes, including file data, required metadata and modification times.",
         "A mount failure or stale connection can trigger one new reader. A fresh verification replaces the previous approval. Follow the current result. Raw block and SMB use separate readback procedures."
@@ -694,7 +694,7 @@
         "After the current independent check passes, choose the offered action once. Wait for the result. Restart manually stopped clients when safe. For a standalone Pod, use its saved definition. Check readiness, open known data, save a small test change and read it back.",
         "If application hooks are listed, check the recorded flush and health Jobs. A failed health check can leave the destination active. Establish whether writes occurred before planning recovery."
       ].join('\n'),
-      "Resuming a manager can start writers immediately. Kubernetes retries application mounts. K8ator reports startup status without replacing application Pods to repair a mount. Check Pod events, CSI health, replica counts and application logs if readiness is uncertain. Keep traffic paused until the application is healthy."
+      "Resuming a manager can immediately restart apps that change the data. Kubernetes retries application mounts. K8ator reports startup status without replacing application Pods to repair a mount. Check Pod events, CSI health, replica counts and application logs if readiness is uncertain. Keep traffic paused until the application is healthy."
     ],
     evictions: [
       "Stop a standalone pod",
@@ -704,8 +704,8 @@
     ],
     groupPoint: [
       "One recovery point for related disks",
-      "This optional snapshot captures all selected source volumes at one point after writers stop. Storage snapshots alone cannot flush application memory.",
-      "Ask for a VolumeGroupSnapshotClass and give only these source claims a shared label, such as migration-set=ledger. Save pending changes, stop outside writers, and verify the snapshot in Storage and recovery.",
+      "This optional snapshot captures all selected source volumes at one point after apps, jobs and outside clients stop changing the data. Storage snapshots alone cannot flush application memory.",
+      "Ask for a VolumeGroupSnapshotClass and give only these source claims a shared label, such as migration-set=ledger. Save pending changes, stop outside clients that can change the data, and verify the snapshot in Storage and recovery.",
       "Requires the v1 group snapshot API, controller, a supported CSI driver and at least two volumes in one namespace. All sources must work together on that backend. Retained snapshots cost space and exclude later writes."
     ],
     returnPlan: [
@@ -726,23 +726,23 @@
     ],
     fileRecovery: [
       "Filesystem worker and mount recovery",
-      "Kubernetes and CSI control attachments and mounts. Keep the original run open. Leave an online app on its source. If writers already stopped, keep them stopped until verification succeeds.",
+      "Kubernetes and CSI control attachments and mounts. Keep the original run open. Leave an online app on its source. If apps and other clients have already stopped, keep them stopped until verification succeeds.",
       [
         "Waiting for storage • With filesystemStartupRecovery set to auto, K8ator tests whether the worker can receive a Pod-specific write permit. For eligible stopped copies, repeated mount failures before startup can trigger up to three replacements, then up to 30 more minutes waiting on the last Pod. Inspect events and CSI health.",
         "Interrupted write • Eligible one-pass CSI copies and stopped final passes with isolated source copies can retry a qualifying data failure once. K8ator waits for release, then checks the source and partial target against a private checkpoint. Changed data stops recovery.",
-        "Lost worker • Moving an eligible copy to another node requires cluster-confirmed isolation and release of all applicable attachments, including run state. Up to three replacements per pass are possible. Fixed-node plans cannot move. Supported shared file recovery requires a stopped pass and continued exclusion of outside writers."
+        "Lost worker • Moving an eligible copy to another node requires cluster-confirmed isolation and release of all applicable attachments, including run state. Up to three replacements per pass are possible. Fixed-node plans cannot move. Supported shared file recovery requires a stopped pass and continued protection against changes from outside clients."
       ].join('\n'),
       "Missing heartbeats, a vanished Pod and a progress counter cannot establish that writing stopped. Never force a disconnect. Mount retry, partial copy recovery and worker replacement have separate conditions. Preserve all evidence if a check fails."
     ],
     cancel: [
       "Cancel or resume an interrupted run",
-      "Resume interrupted migration continues the saved plan. Check the original storage and every writer first. An active Job may continue even when this page is closed.",
+      "Resume interrupted migration continues the saved plan. Check the original storage and every app, job or client that can change it first. An active Job may continue even when this page is closed.",
       [
-        "Before a switch • If offered, Cancel and keep original claims checks the bindings, restores any replica counts K8ator changed and releases a paused manager. This can restart writers. Inspect partial copies and use fresh staging for a new run.",
+        "Before a switch • If offered, Cancel and keep original claims checks the bindings, restores any replica counts K8ator changed and releases a paused manager. This can restart apps that change the data. Inspect partial copies and use fresh staging for a new run.",
         "During a switch • If any binding changed, keep the group stopped and inspect each member before resuming. Recheck all volumes independently after the switch.",
         "Schedules • Check due schedules can start eligible work throughout the namespace. Use it only when every due plan is ready."
       ].join('\n'),
-      "Cancelling a pending schedule differs from cancelling an interrupted migration. Neither action rolls back a completed switch. Never start a second run while writer ownership is uncertain."
+      "Cancelling a pending schedule differs from cancelling an interrupted migration. Neither action rolls back a completed switch. Never start a second run until you know which apps and clients can still change the data."
     ],
     leftovers: [
       "Find untracked storage",
@@ -756,7 +756,7 @@
       "Keep K8ator installed while any run is unfinished, a start is scheduled, verification or recovery is pending, or a controller is paused. Closing a browser does not stop work.",
       [
         "1. Settle all runs • Review Run history across every watched namespace, including private handoffs. Finish migrations or confirm safe cancellation. Cancel pending schedules and confirm the results. Ask the administrator to check active Jobs and investigate missing or uncertain records.",
-        "2. Confirm each application • Check the final PVC and PV identities, independent verification and writer release. Confirm expected replica counts, readiness, reconciliation and future storage settings. Test reads and writes and confirm backup coverage. Resolve any remaining mount guards or paused managers through the original workflow.",
+        "2. Confirm each application • Check the final PVC and PV identities, independent verification and permission to resume writes. Confirm expected replica counts, readiness, reconciliation and future storage settings. Test reads and writes and confirm backup coverage. Resolve any remaining mount guards or paused managers through the original workflow.",
         "3. Preserve recovery records • Record namespaces, run IDs, binding identities and verification results. Keep journals, retained PVs, recovery claims, snapshots, private coordinator state and required access grants under an approved retention plan. Preserve standalone dashboard history before removing its state claim.",
         "4. Review leftovers • Use Find untracked storage in Run history. Have the administrator inspect per-run resources separately, including temporary claims, Jobs and permissions. Confirm ownership and actual use before any cleanup.",
         "5. Remove the installation • Once the checks pass, close the port forward. Have the administrator confirm the cluster, release name and controller namespace, then remove that release with Helm or follow the matching installation procedure. Confirm the controller is gone and the applications remain healthy."
@@ -766,7 +766,7 @@
     warning: [
       "When a check needs attention",
       "A warning may indicate missing information, an incompatible selection or a failed operation. Read the message beside this help button first.",
-      "Check the affected claim in Inventory. Refresh bindings or reload the saved run. Check controller access, storage events, available space and other writers before retrying.",
+      "Check the affected claim in Inventory. Refresh bindings or reload the saved run. Check controller access, storage events, available space and any other apps using the storage before retrying.",
       "If work already started, inspect the existing record first. Keep both volumes and avoid restarting apps after an incomplete switch."
     ],
     demo: [
@@ -847,7 +847,7 @@
     ], notes:[
       "With `auto`, K8ator submits an admission dry run for a worker with a read-only downward API volume. A 403 or 422 response can trigger a separate check of an ordinary worker. The ordinary worker must pass its own checks. An API outage, an unsafe mutation or a second refusal blocks the action. Set `true` if your policy requires the permit and should block on refusal. Set `false` to skip this optional startup mechanism.",
       "The worker must receive its own write approval. A pending worker that never started can be eligible for bounded replacement after identity and attachment checks. This option does not authorize replaying an arbitrary interrupted write. Preserve both copies and consult recovery when a run stops.",
-      "Do not add built-in or unsupported types to `sharedFilesystems`. The runtime rejects `ext4`, `xfs`, `nfs`, `nfs4`, `cifs`, `smb`, `smb3`, `overlay`, `tmpfs` and `fuse` in this list. Additional approved kernel mounts require Linux ACL support on both sides, whole volumes, checked root identities and the appropriate writer controls. A list entry alone does not enable native NFSv4 ACLs or Windows security descriptors."
+      "Do not add built-in or unsupported types to `sharedFilesystems`. The runtime rejects `ext4`, `xfs`, `nfs`, `nfs4`, `cifs`, `smb`, `smb3`, `overlay`, `tmpfs` and `fuse` in this list. Additional approved kernel mounts require Linux ACL support on both sides, whole volumes, checked root identities and controls that prevent other apps and clients from changing the files. A list entry alone does not enable native NFSv4 ACLs or Windows security descriptors."
     ]},
     {group:"Helm chart", name:"Controller-wide admission limits", topics:["copySharing", "parallel", "performance"], rows:[
       ["`copyBudget`", "Object with only `maxCopies`, `maxSwitches` and `businessHours` as optional keys.", "Shares admission limits across this controller's plans.", "`{}`. No extra budget cap."],
@@ -896,7 +896,7 @@
       ["`smbCoordinator.siteSecret`", "Name of an existing immutable Secret in the release namespace.", "Supplies the `site.json` policy. Enter only the resource name.", "`\"\"`. Required when enabled."],
       ["`smbCoordinator.stateClaim`", "Name of an existing dedicated writable PVC in the release namespace.", "Persists private state. The non-root coordinator must create and reopen a mode `0700` directory.", "`\"\"`. Required when enabled."]
     ], notes:[
-      "This workflow assumes that the selected application in this cluster is the only writer. The administrator must exclude direct clients and other clusters. Worker and verifier identities are separate from storage administration accounts. Verify controller, executor, storage and network access before submitting an action."
+      "This workflow assumes that the selected application in this cluster is the only application that can change the data. The administrator must exclude direct clients and other clusters. Worker and verifier identities are separate from storage administration accounts. Verify controller, executor, storage and network access before submitting an action."
     ]},
     {group:"Helm installation", name:"Base values example", topics:["helm"],
       intro:"The complete Helm values reference lists every chart field, including nested policies. This small starting set is enough to check which namespaces the controller can reach, who can open the console and which image it will run.", rows:[
@@ -952,17 +952,17 @@
       ["Pattern for checked PVCs", "Text containing `{pvc}`, such as `{pvc}-new`. Each result must be a valid, unique PVC name.", "Replaces each occurrence of the token with the source claim name.", "Blank. Keep the current staging names."]
     ]},
     {group:"Dashboard", name:"Application controls", topics:["apps", "scale", "scaleName", "evictions", "owners", "gitops"],
-      intro:"For each writer, record who will stop it and confirm who can bring it back. Set copy options and run limits before review.", rows:[
-      ["Have K8ator stop an app", "Checkbox for one claim.", "Requests scale-down of the selected workload before the offline copy or final sync.", "Unchecked. You stop writers."],
+      intro:"For each app, job or client that can change the data, record who will stop it and confirm who can bring it back. Set copy options and run limits before review.", rows:[
+      ["Have K8ator stop an app", "Checkbox for one claim.", "Ask K8ator to reduce the selected app to zero running copies before the offline copy or final sync. You still need to stop other apps or jobs that can change the data.", "Unchecked. You stop writers."],
       ["Workload", "Eligible listed owner, or a Deployment name when the text field is shown.", "Identifies the single workload to scale down. Confirm the exact kind and name.", "First eligible choice when enabled. Enter the name if there is no list."],
-      ["Stop writers for an app", "I will stop this app or K8ator will stop this app for each eligible group owner.", "Assigns responsibility across all claims used by the owner.", "I will stop this app."],
+      ["Stop writers for an app", "I will stop this app or K8ator will stop this app for each eligible group owner.", "Choose who stops the app that writes to these claims. The choice applies to every claim the app uses.", "I will stop this app."],
       ["Stop a standalone Pod gracefully", "Checkbox per eligible standalone Pod.", "Requests eviction before final copy. Save its definition and arrange recreation separately.", "Unchecked. You stop that Pod."],
-      ["Pause the service that manages the app", "Checkbox when a manager is authorized.", "Requests a pause of the approved reconciler. Coordinate any other writers separately.", "Unchecked."],
+      ["Pause the service that manages the app", "Checkbox when a manager is authorized.", "Ask the approved manager to pause so it cannot bring the app back early. Stop other apps, jobs and outside clients separately.", "Unchecked."],
       ["Approved workload", "A workload in this namespace with a configured manager policy.", "Identifies which workload's manager to pause.", "First eligible policy when pause is enabled. Verify the selection."]
     ]},
     {group:"Dashboard", name:"Copy method and run settings", topics:["plan", "method", "online", "offline", "runId", "parallel", "copySharing", "startRun"],
       intro:"The dashboard calculates the available methods from the selected volumes, their current consumers and the controller's policy. After changing a mapping, review the method again. An earlier choice may now be blocked.", rows:[
-      ["Copy method", "One-pass copy or Two-stage copy when available.", "Determines when writers must stop. Check the storage requirements for the selected profile.", "On a fresh plan, one pass for Unix network storage. Otherwise two stages when eligible, then one pass if available. Blocked if neither works."],
+      ["Copy method", "One-pass copy or Two-stage copy when available.", "Sets when to stop the app and any other process that can change the data. Check the storage requirements for the selected profile.", "On a fresh plan, one pass for Unix network storage. Otherwise two stages when eligible, then one pass if available. Blocked if neither works."],
       ["Run ID", "For portable IDs use 1–40 lowercase letters, digits or hyphens, beginning and ending with a letter or digit.", "Identifies this operation. Preserve the same ID for status, evidence and recovery.", "Managed review generates `move-` plus a time-based suffix. Enter an ID in workflows that require one explicitly."],
       ["Concurrent copies", "Automatic or Manual on managed multi-claim plans.", "Shares capacity or caps this plan. Controller limits and placement still apply.", "Automatic."],
       ["Maximum copies for this plan", "Whole number from 1 through the smaller of the pair count and the controller plan maximum, up to 200.", "Caps simultaneous copy pairs. Switches have a separate limit.", "Required with Manual. Automatic computes the available concurrency."]
@@ -1022,12 +1022,12 @@
       ["Both sides are shares", "Checkbox for two eligible administrator-approved kernel mounts.", "Chooses the shared POSIX path for whole independent volumes with Linux ACLs.", "Unchecked."],
       ["Preserve native NFSv4 access lists", "Checkbox for two compatible NFS shares.", "Preserves ordered rules with matching identities. Requires hard-link support and excludes symbolic links and separate audit lists.", "Unchecked. No native ACL preservation."],
       ["Permissions confirmation", "Checkbox for the stated permissions, ownership, link and file restrictions on the bound pair.", "Confirms the data fits the selected profile. Read the text again after changing options.", "Unchecked. Required before a network copy."],
-      ["Writer confirmation", "Checkbox confirming that only the planned applications will write.", "Records the operator's exclusion of outside clients. The controller cannot fence those clients.", "Unchecked. Required before a network copy."]
+      ["Writer confirmation", "Checkbox confirming that only the planned applications will write.", "Confirm that other apps and machines cannot write to the share. This checkbox records your check. It cannot block those clients.", "Unchecked. Required before a network copy."]
     ]},
     {group:"Storage", name:"Raw destination controls", topics:["block", "fence", "rawRecovery"],
       intro:"The capacity policy applies to the actual device sizes. Check both devices independently even if their PVC requests match.", rows:[
       ["Destination capacity or Target geometry", "Same size (`exact`) or zero and verify extra space (`zero-tail`).", "Requires matching capacity or explicitly clears and verifies a larger tail. Neither option accepts a smaller target.", "`exact`. Require the same size."],
-      ["External writers stopped", "Checkbox for a manual iSCSI LUN where offered.", "Confirms every outside writer has been stopped or fenced for the selected devices. Keep that protection in place.", "Unchecked. Do not proceed where required until verified."]
+      ["External writers stopped", "Checkbox for a manual iSCSI LUN where offered.", "Confirm that every other app or host has stopped writing to these devices or has had its write access blocked. Keep that protection in place.", "Unchecked. Do not proceed where required until verified."]
     ]},
     {group:"Controller", name:"Admission settings", topics:["copySharing", "parallel"],
       intro:"Use the complete chart reference to check the nested fields. The first three limits count different operations. A lower plan limit or current capacity can further reduce throughput.", rows:[
@@ -1052,7 +1052,7 @@
       ["`console`", "String equal to the controller release namespace.", "Identifies the handoff queue's namespace.", "Required."],
       ["`namespaces`", "Nonempty object mapping each approved watched workload namespace to its actual UID string. Exclude the console namespace.", "Detects replaced or terminating namespaces. Copy the current UID from Kubernetes.", "Required."],
       ["`servers`", "Object keyed by canonical literal IP address, with one configuration per server.", "Restricts shares and data accounts to approved endpoints.", "Required."],
-      ["`exclusive`", "Boolean `true` after independently excluding outside writers.", "Confirms that only the selected application can write.", "Required for admission."],
+      ["`exclusive`", "Boolean `true` after you have blocked writes from other apps and clients.", "Confirms that only the selected app can write to the share. Setting this field cannot block another computer.", "Required for admission."],
       ["`fullEnumeration`", "Boolean `true` after testing visibility throughout both trees.", "Confirms the migration accounts can enumerate the full tree.", "Required for admission."],
       ["`sameSecurityDomain`", "Boolean `true` after checking identity compatibility.", "Confirms owners and access rules retain their meaning on the new share.", "Required for admission."],
       ["`excludeLocalDomains`", "Array of nonempty server-local SID domain strings. Use `[]` only after confirming no exclusions apply.", "Identifies local security domains to exclude from portable identities.", "Required for discovery and copy."],
@@ -1098,25 +1098,25 @@
       intro:"Read each path below relative to the PVC's `spec`. These are Kubernetes PVC settings. The omitted values describe Kubernetes behavior before site-specific admission rules. Use the values shown in the exercise to reproduce it.", rows:[
       ["`storageClassName`", "Exact StorageClass name or `\"\"` for classless storage. Supply two real dynamic classes here.", "Selects the provisioner and storage policy. The sample names are placeholders.", "Kubernetes may assign the current or a later default class. An explicit `\"\"` opts out."],
       ["`accessModes`", "List of supported modes. Kubernetes defines `ReadWriteOnce`, `ReadOnlyMany`, `ReadWriteMany` and `ReadWriteOncePod`. Use only `[ReadWriteOnce]` here.", "Requests the mounting capability for the pair. Support varies by driver and migration profile.", "Required. No automatic access mode."],
-      ["`volumeMode`", "`Filesystem` or `Block`. This writer needs `Filesystem`.", "Exposes a directory tree or a raw device to the workload.", "`Filesystem`"],
+      ["`volumeMode`", "`Filesystem` or `Block`. The invoice app needs `Filesystem`.", "Exposes a directory tree or a raw device to the workload.", "`Filesystem`"],
       ["`resources.requests.storage`", "Positive storage quantity, such as `1Gi` (1,073,741,824 bytes). Check minimums and quota.", "Requests per-claim capacity. Keep both requests equal in the exercise and check usable space after formatting.", "Required. Set `1Gi` or a suitable larger size for each claim."]
     ]},
     {group:"Kubernetes examples", name:"Application CPU and memory", topics:["capacity", "apps"],
       intro:"Paths are relative to the `writer` container. These are small Kubernetes resource requests and limits for the sleeping test process. Check the admitted Pod because namespace defaults and quotas can change the result.", rows:[
-      ["`resources.requests.cpu`", "CPU quantity in cores or millicores, with a minimum increment of `1m`. The writer asks for `5m`, or 0.005 CPU.", "Reserves CPU for scheduling. A request alone does not impose a CPU ceiling.", "A policy may supply it. Otherwise inherits a specified CPU limit, or has no CPU request."],
+      ["`resources.requests.cpu`", "CPU quantity in cores or millicores, with a minimum increment of `1m`. The invoice app’s `writer` container asks for `5m`, or 0.005 CPU.", "Reserves CPU for scheduling. A request alone does not impose a CPU ceiling.", "A policy may supply it. Otherwise inherits a specified CPU limit, or has no CPU request."],
       ["`resources.requests.memory`", "Byte quantity such as `8Mi`. One MiB is 1,048,576 bytes.", "Reserves memory for scheduling. The exercise requests less than the limit.", "A policy may supply it. Otherwise inherits the memory limit, `32Mi` here, if set."],
       ["`resources.limits.memory`", "Memory quantity at least as large as the request. The example uses `32Mi`.", "Sets the memory ceiling. Exceeding it can lead to termination.", "No container memory limit unless policy sets one."],
       ["`resources.limits.cpu`", "CPU quantity at least as large as the request, such as `100m`.", "Caps CPU usage through throttling when enforced. The exercise leaves this field out.", "No container CPU limit unless policy sets one."]
     ]},
     {group:"Kubernetes examples", name:"Deployment and Pod settings", topics:["apps", "owners"],
       intro:"The Deployment owns the Pod template. The identity and volume settings below are under `spec.template.spec`. Keep the sample's Pod security settings in place when substituting an approved image.", rows:[
-      ["`spec.replicas`", "Nonnegative integer. Use `1` for this writer and `0` during a controlled stop.", "Sets the number of desired writer Pods.", "`1`"],
+      ["`spec.replicas`", "Nonnegative integer. Use `1` for this app and `0` during a controlled stop.", "Tells Kubernetes how many copies of the invoice Pod to keep running. Deleting one Pod while this is `1` can start a replacement.", "`1`"],
       ["`spec.strategy.type`", "`Recreate` or `RollingUpdate`.", "The example uses `Recreate` to replace old Pods before creating new ones on template updates. Confirm shutdown separately during migration.", "`RollingUpdate`"],
       ["`spec.selector.matchLabels`", "Map of label keys and values matching the Pod template labels.", "Associates the Deployment with its Pods. Use the unique application label from the manifest.", "A matching selector is required for this Deployment."],
-      ["`automountServiceAccountToken`", "Boolean `true` or `false`.", "The sample uses `false` because the writer needs no Kubernetes token.", "Inherits the ServiceAccount setting. Normally enabled if neither specifies a value."],
-      ["`securityContext.runAsNonRoot`", "Boolean `true` or `false`.", "Enforces a non-root process for the writer when true.", "Unset. No non-root requirement from this field."],
-      ["`securityContext.runAsUser`", "Numeric user ID. Use `10001` here.", "Sets the writer's process UID. Check that it can create and reopen files.", "Image user unless overridden by policy."],
-      ["`securityContext.runAsGroup`", "Numeric group ID. Use `10001` here.", "Sets the writer's primary group.", "Runtime default."],
+      ["`automountServiceAccountToken`", "Boolean `true` or `false`.", "The sample uses `false` because the invoice app does not need a token to call Kubernetes.", "Inherits the ServiceAccount setting. Normally enabled if neither specifies a value."],
+      ["`securityContext.runAsNonRoot`", "Boolean `true` or `false`.", "When true, Kubernetes requires the invoice app to run as a user other than root.", "Unset. No non-root requirement from this field."],
+      ["`securityContext.runAsUser`", "Numeric user ID. Use `10001` here.", "Sets the Linux user ID of the invoice app. Check that this user can create and reopen files.", "Image user unless overridden by policy."],
+      ["`securityContext.runAsGroup`", "Numeric group ID. Use `10001` here.", "Sets the primary Linux group for the invoice app.", "Runtime default."],
       ["`securityContext.fsGroup`", "Numeric group ID. Use `10001` here.", "Adds a supplemental group and may adjust permissions on supported volumes.", "No special volume group assigned by this field."],
       ["`securityContext.fsGroupChangePolicy`", "`OnRootMismatch` or `Always`.", "For supported volumes, the exercise requests ownership changes only when the root differs. A CSI driver handling ownership can apply its own behavior.", "`Always` where Kubernetes manages these changes."],
       ["`volumes[].persistentVolumeClaim.claimName`", "Exact PVC name in the Pod namespace.", "Mounts the original application claim name, `invoice-data`. Keep the staging claim unused.", "Required per PVC volume."],
@@ -1131,7 +1131,7 @@
       ["`volumes[].persistentVolumeClaim.claimName`", "Exact source name, `orders-live` or `audit-live`.", "Binds each application path to its live PVC in this namespace.", "Required per PVC volume."],
       ["`volumeMounts[].name`", "An existing Pod volume name, `orders` or `audit`.", "Selects the volume to expose at a path.", "Required per mount."],
       ["`volumeMounts[].mountPath`", "Absolute path, `/orders` or `/audit`.", "Keeps the order file and the audit record on separate volumes.", "Required per mount."],
-      ["`volumeMounts[].readOnly`", "Boolean `true` or `false`.", "Controls whether the writer can change files on this mount. Both paths need writes for the late edit.", "`false`"]
+      ["`volumeMounts[].readOnly`", "Boolean `true` or `false`.", "Controls whether the bookshop app can change files at this path. It needs to write to both paths for the late edit.", "`false`"]
     ]},
     {group:"Offline installation", name:"Offline image test Pod", topics:["images"],
       intro:"Read these fields under `spec` in the test Pod. The image pull policy here belongs to the probe. Check the chart's registry settings separately. Kubernetes assigns pull defaults when the object is created.", rows:[
@@ -1181,8 +1181,8 @@
       ["`--fixture-content-only`", "Flag without a value.", "Permit `fidelity` set to `fixture-content-only` for disposable data. Does not change a `posix` claim.", "Off. A plan requesting content-only staging is refused."]
     ]},
     {group:"CLI", name:"final", topics:["worker"],
-      intro:"Runs the final comparison and update of an existing stage. Stop or isolate all writers and complete application-specific flushing first. The command itself has no application shutdown or PVC switch step. A `read-compare` report describes the bytes read and compared during that pass. It cannot establish point-in-time consistency while another client writes.", rows:[
-      ["`PLAN`", "Path to a UTF-8 JSON worker plan.", "Reuse the original plan after writers stop. The final pass can update staged data.", "Required."],
+      intro:"Runs the final comparison and update of an existing stage. Save pending changes to disk and stop or isolate all apps, jobs and clients that can write to the volume first. The command itself has no application shutdown or PVC switch step. A `read-compare` report describes the bytes read and compared during that pass. It cannot establish point-in-time consistency while another client writes.", rows:[
+      ["`PLAN`", "Path to a UTF-8 JSON worker plan.", "Reuse the original plan once every app, job and other process that can change the source has stopped writing. The final pass can update staged data.", "Required."],
       ["`--state`", "Directory path, separate from the stage and every source.", "Keep the final report with the initial run records.", "Required. No `K8ATOR_STATE` fallback."],
       ["`--staging`", "Original worker-owned staging root directory path, mode `0700` or `0750`.", "Select the parent of the plan directory that contains `binding.json`. Keep that file intact.", "Required."],
       ["`--fixture-content-only`", "Flag without a value.", "Permit `fidelity` set to `fixture-content-only` for disposable data. Does not change a `posix` claim.", "Off. A plan requesting content-only staging is refused."]
@@ -1277,7 +1277,7 @@
       ["`--uid`", "Positive integer.", "Set the non-root user ID for the reader.", "Required."],
       ["`--gid`", "Positive integer.", "Set the reader’s primary group ID.", "Required."],
       ["`--device-gid`", "Positive integer.", "Set the supplemental group ID needed for device or filesystem access.", "Required."],
-      ["`--exclusive-host-access`", "Required flag without a value.", "Declare dedicated volumes and exclusion of all outside writers. Verify host access independently before making this declaration.", "Required. Omission stops rendering."]
+      ["`--exclusive-host-access`", "Required flag without a value.", "Confirm that the volumes are reserved for this move and no other host or app can write to them. Check host access yourself before setting this flag.", "Required. Omission stops rendering."]
     ], notes:[
       "`prepare` • Review the read-only aliases, permissions, guards and executor identities. Check that the plan covers the intended pair exclusively.",
       "`rebind` • Can replace a live claim binding. Require confirmed isolation, a tested backup, the correct verification generation and an approved recovery plan.",

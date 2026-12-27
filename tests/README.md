@@ -1,5 +1,7 @@
 # Running the unit tests
 
+These checks are for contributors. For a first installation, use the [Helm guide](../deploy/helm/k8ator/README.md#install). Passing these tests does not confirm that a particular cluster can mount or migrate your storage.
+
 Run from the repository root as a regular Linux user. The suite uses Python's standard library, local temporary files, simulated storage devices and Kubernetes API responses, and a loopback HTTP server. No Kubernetes credentials or storage backend are required.
 
 Use a local ext4 directory for temporary files. The POSIX tests exercise real extended attributes, hard links, inode flags and access control lists. Install `setfacl` and `getfacl` (the `acl` package on Ubuntu). A memory-backed `/tmp` or a container overlay filesystem can fail these checks.

@@ -1,5 +1,7 @@
 # Building the Linux images
 
+These steps are for contributors rebuilding images. To try K8ator, follow the [first Helm installation](README.md#install-020) using the published chart and images. Building locally does not reproduce the signed release verification.
+
 Start from a clean v0.2.0 checkout on Linux AMD64 with Bash, Git, Python
 3.11+, curl, GNU coreutils, gzip, Podman 5, Skopeo and Trivy. Enable AArch64
 binfmt emulation before building ARM64. Run all steps under the same
