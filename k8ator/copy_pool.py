@@ -91,10 +91,71 @@ class Feedback:
         self.reason = "starting"
         self.previous = None
         self.rate = None
+        self.completion_rate = None
         self.flat = 0
         self.hold = 0
+        self.confirm_drop = False
+        self.turnover = 0
+        self.backoff_start = self.last_backoff = None
+        self.blocked = {}
+
+    @staticmethod
+    def _responsive(group):
+        """One automatic phase only. Binding progress means a verified pair.
+
+        No change to manual work, raw devices, replay, seeds or mixed paths.
+        Only the feedback target changes. Allocation still applies reservations,
+        node capacity, administrator limits and fairness.
+        """
+        if any(r["manual"] or not r["urgent"] for r in group):
+            return False
+        return (all(r["phase"] == "copy" and r.get("finalFiles") is True for r in group)
+                or all(r["phase"] == "switch" and r.get("bulkSwitch") is True for r in group))
+
+    @staticmethod
+    def _fresh(row, now):
+        # A maintenance heartbeat may retain an outstanding reservation while
+        # its foreground owner is blocked. It must not renew progress evidence.
+        stamp = row.get("progressAt", row["at"])
+        return type(stamp) is int and 0 <= now - stamp <= 5 and 0 <= now - row["at"] <= 5
+
+    def _probe_after_progress(self, group, now, stable):
+        """Avoid paying two complete backoffs for the same pressure event.
+
+        A coordinator already waits for local recovery. The controller must
+        still cut immediately and respect a full ten seconds from the first
+        observation. Only current, verified completions from *each* affected
+        plan may shorten the second hold. Nothing here renews a grant.
+        """
+        eligible = stable and self._responsive(group)
+        if not eligible or now >= self.hold:
+            self.blocked.clear()
+            self.backoff_start = None
+        if not eligible:
+            return False
+        slow = [r for r in group if r["slow"]]
+        if slow:
+            if self.backoff_start is None:
+                self.backoff_start = now
+            self.last_backoff = now
+            for r in slow:
+                self.blocked[r["id"]] = (r["at"], r["done"])
+            return False
+        if (self.backoff_start is None or now - self.backoff_start < 10
+                or self.reason not in ("api", "stall") or now - self.last_backoff < 3):
+            return False
+        for r in group:
+            if not self._fresh(r, now):
+                return False
+            prev = self.blocked.get(r["id"])
+            if prev and (r["at"] <= prev[0] or r["done"] <= prev[1]):
+                return False
+        self.backoff_start = None
+        self.blocked.clear()
+        return True
 
     def update(self, group, now, *, switch_limit=None):
+        self.turnover = 0
         members = frozenset(r["id"] for r in group)
         volume = sum(r["bytes"] for r in group)
         finished = sum(r["done"] for r in group)
@@ -106,10 +167,18 @@ class Feedback:
         if (switch_limit and now >= self.hold and all(r["phase"] == "switch" for r in group)
                 and (self.previous is None or self.previous[0].isdisjoint(members))):
             self.width = max(self.width, min(SWITCH_MAX, switch_limit))
-        if self.previous is None or self.previous[0] != members:
+        stable = self.previous is not None and self.previous[0] == members
+        if self._probe_after_progress(group, now, stable):
+            self.hold = now
+            self.reason = "growth"
+            self.width = min(self.width + 1, sum(r["want"] for r in group))
             self.previous = (members, now, volume, finished)
-            self.rate = None
+            return self.width
+        if not stable:
+            self.previous = (members, now, volume, finished)
+            self.rate = self.completion_rate = None
             self.flat = 0
+            self.confirm_drop = False
             if now >= self.hold:
                 self.width = max(self.width, manual)
                 if manual:
@@ -120,28 +189,102 @@ class Feedback:
             self.hold = now + 10
             self.reason = "api" if any(r["slow"] == "api" for r in group) else "stall"
             self.previous = (members, now, volume, finished)
-            self.rate = None
+            self.rate = self.completion_rate = None
+            self.flat = 0
+            self.confirm_drop = False
         _, start, amount, done = self.previous
         elapsed = now-start
-        if elapsed >= 6 and now >= self.hold and (volume > amount or finished > done):
+        # Short, stopped filesystem transfers can finish a whole window
+        # before a normal six-second throughput sample. At a small width,
+        # use one earlier observation only when all reports are recent and
+        # an entire window of verified receipts arrived. The original
+        # pressure, rate regression and capacity limits still apply.
+        # A stopped application's claim switches use a separate pool. A
+        # successful rebind is its own completion, even with no copy bytes.
+        recent = (stable and self._responsive(group) and all(
+            not r["slow"] and self._fresh(r, now) for r in group))
+        quick = (recent and self.width <= 4 and 4 <= elapsed < 6
+                 and finished - done >= max(2, self.width))
+        # Very short final copies often complete between reports. Keep the
+        # immediate throughput cut, but distinguish a recovered small window
+        # from continuing slow I/O. This never shortens a throttle or stall
+        # hold, never compares different peer sets, and never spends a slot.
+        if (recent and self.reason == "slower" and now < self.hold
+                and 6 <= elapsed < 12 and self.width <= 4
+                and all(r["phase"] == "copy" for r in group)
+                and self.completion_rate and self.rate
+                and finished - done >= max(2, self.width)
+                and (finished - done) / elapsed > self.completion_rate
+                and (volume - amount) / elapsed >= self.rate):
+            self.hold = now
+            self.reason = "growth"
+            self.width = min(self.width + 1, sum(r["want"] for r in group))
+            self.previous = (members, now, volume, finished)
+            self.rate = (volume - amount) / elapsed
+            self.completion_rate = (finished - done) / elapsed
+            return self.width
+        if (elapsed >= 6 or quick) and now >= self.hold and (volume > amount or finished > done):
             # Small files and verification can complete with zero copied bytes.
             rate = (volume-amount)/elapsed if volume > amount else None
-            if rate and self.rate and rate < self.rate * .75 and active >= self.width:
+            # Bytes per interval conflate storage speed with the size of
+            # whichever claims happened to finish. For urgent automatic work,
+            # also compare confirmed completions per second. No new receipts
+            # means we still use the normal streaming throughput signal.
+            urgent = not manual and all(r["urgent"] and r["phase"] == "copy" for r in group)
+            completions = (finished-done)/elapsed if urgent and finished > done else None
+            sustained = (completions and self.completion_rate
+                         and completions >= self.completion_rate * .75)
+            confirming = self.confirm_drop
+            self.confirm_drop = False
+            if rate and self.rate and rate < self.rate * .75 and active >= self.width and not sustained:
+                # A receipt can straddle the reporting interval. Hold steady
+                # once on a moderate dip in a short automatic sample. Keep the
+                # original baseline so a second poor interval really cuts the
+                # grant. A stall, a severe fall, or API pressure never waits.
+                if (not confirming and completions and self.completion_rate
+                        and completions >= self.completion_rate * .4
+                        and rate >= self.rate * .4 and finished - done <= 4):
+                    self.confirm_drop = True
+                    self.reason = "steady"
+                    self.previous = (members, now, volume, finished)
+                    self.width = min(self.width, sum(r["want"] for r in group))
+                    return self.width
                 self.width = max(1, self.width * 3 // 4)
                 self.reason = "slower"
                 self.hold = now + 12
                 self.flat = 0
             elif active >= self.width or finished > done:
-                self.flat = self.flat+1 if rate and self.rate and rate < self.rate*1.04 else 0
+                if finished - done >= self.width and active >= self.width and 6 <= elapsed <= 12:
+                    self.turnover = self.width
+                # If enough claims finish to replace half the current window
+                # or a waiting peer still lacks a slot, probe for headroom.
+                turnover = completions and (2*(finished-done) >= self.width or self.width < len(group))
+                flat = rate and self.rate and rate < self.rate*1.04
+                self.flat = self.flat+1 if flat and not (turnover and sustained) else 0
                 if 2 <= self.flat <= 4:
                     self.reason = "steady"
                 else:
-                    self.width += max(1, self.width//3)
+                    # A whole window of confirmed exits is stronger evidence
+                    # than a byte sample. Accelerate only automatic, urgent
+                    # copies, still bounded by placement, quotas and grants.
+                    full = urgent and finished - done >= self.width
+                    # Give a waiting peer a chance when every slot has
+                    # turned over. The allocator still deducts outstanding
+                    # grants and applies node and administrative limits.
+                    gain = 2 if full and 1 < self.width < len(group) else 1
+                    # After a contraction only probe one extra seat when the
+                    # entire small window turned over twice. One delayed or
+                    # duplicate report must never grant repeated increases.
+                    doubled = (recent and 2 <= self.width <= 4 and 4 <= elapsed <= 8
+                               and finished - done >= 2 * self.width)
+                    increment = max(gain, self.width // (2 if full else 3))
+                    self.width += (2 if doubled else 1) if quick or doubled else increment
                     self.reason = "growth"
                     if self.flat > 4:
                         self.flat = 0
             self.previous = (members, now, volume, finished)
             self.rate = rate
+            self.completion_rate = completions
         self.width = min(self.width, sum(r["want"] for r in group))
         return self.width
 
@@ -151,6 +294,73 @@ class Allocator:
         self.paths = {}
         self.since = {}
         self.turn_until = {}
+        # In-memory observations only. A hint is never an allocation and
+        # cannot preserve a slot, authorization or reservation across passes.
+        self.recent_seeds = {}
+        self.join_until = {}
+
+    def _join_window(self, path, rows, feedback, now):
+        """One chance for a measured seed owner to join a simultaneous cutover.
+
+        Peers publish independently. The first report can be a different
+        plan on the same path, one poll ahead of the plan that actually
+        completed the seed. Keep the hint only until the first feedback
+        interval, never after pressure, a peer exit or a completed window.
+        The allocator still subtracts every outstanding reservation.
+        """
+        hint = self.recent_seeds.get(path)
+        if hint is None:
+            return
+        _, owner, _ = hint
+        arrived = any(r.get("plan_uid") == owner for r in rows)
+        if feedback.previous is None:
+            feedback.width = self._start_window(path, rows, now)
+            if feedback.width > 2:
+                feedback.reason = "growth"
+            if arrived or not any(r["urgent"] for r in rows):
+                self.join_until.pop(path, None)
+                return
+            self.join_until[path] = now + 6
+        deadline = self.join_until.get(path)
+        if deadline is None:
+            return
+        if (not deadline - 6 <= now < deadline or feedback.hold > now
+                or feedback.reason not in ("starting", "growth")
+                or any(r["slow"] or r["manual"] or not r["urgent"]
+                       or r["phase"] != "copy" or not feedback._fresh(r, now)
+                       or r["done"] for r in rows)
+                or feedback.previous is not None and not feedback.previous[0].issubset(
+                    r["id"] for r in rows)):
+            self.join_until.pop(path, None)
+        elif arrived:
+            self.join_until.pop(path, None)
+            if any(r.get("plan_uid") == owner and r.get("finalFiles") is True for r in rows):
+                feedback.width = max(feedback.width, self._start_window(path, rows, now))
+                if feedback.width > 2:
+                    feedback.reason = "growth"
+
+    def _start_window(self, path, rows, now):
+        """Use recent confirmed turnover, not the previous pass's byte count."""
+        hint = self.recent_seeds.get(path)
+        if hint is None or any(r["slow"] or r["manual"] or not r["urgent"]
+                               or r["phase"] != "copy" for r in rows):
+            return 2
+        when, plan, width = hint
+        if not 0 <= now - when <= 180 or not any(r.get("plan_uid") == plan for r in rows):
+            return 2
+        return min(6, width)
+
+    def _record_seed(self, path, rows, feedback, now):
+        # Require a complete window of verified exits in one stable seed
+        # interval. Never infer throughput from capacity, starts or retries.
+        if any(r["slow"] or r["manual"] for r in rows) or feedback.reason in ("slower", "api", "stall"):
+            self.recent_seeds.pop(path, None)
+            return
+        if len(rows) != 1 or not feedback.turnover:
+            return
+        row = rows[0]
+        if row["phase"] == "copy" and not row["urgent"] and row.get("plan_uid") and feedback.turnover > 2:
+            self.recent_seeds[path] = (now, row["plan_uid"], feedback.turnover)
 
     # Track waiting time across reconciliations. Rebuilding the wait order from each
     # Kubernetes LIST would let a busy plan repeatedly move ahead of the same smaller
@@ -164,13 +374,24 @@ class Allocator:
         urgent = {r["phase"] for r in requests.values() if r["urgent"]}
         for r in requests.values():
             groups[r["path"]].append(r)
+        self.recent_seeds = {k: v for k, v in self.recent_seeds.items() if 0 <= now-v[0] <= 180}
+        # A gap in demand ends the join interval. Do not reuse it for
+        # unrelated later requests or extend its absolute deadline.
+        for path in list(self.join_until):
+            if path not in groups or path not in self.recent_seeds:
+                self.join_until.pop(path)
+                self.recent_seeds.pop(path, None)
         self.paths = {k: self.paths.get(k) or Feedback() for k in groups}
         budgets = {}
         reasons = {}
         needs = {}
         for path, rows in groups.items():
             feedback = self.paths[path]
+            self._join_window(path, rows, feedback, now)
             budgets[path] = feedback.update(rows, now, switch_limit=switches)
+            self._record_seed(path, rows, feedback, now)
+            if path not in self.join_until and any(r["urgent"] for r in rows):
+                self.recent_seeds.pop(path, None)
             reasons[path] = feedback.reason
         for k, r in requests.items():
             phase = r["phase"]
@@ -289,6 +510,9 @@ def reconcile(allocator, namespaces, pool, config, read, patch, now, queue=None)
                         raise ValueError("duplicate demand")
                 except (TypeError, KeyError, ValueError, AttributeError, RecursionError):
                     continue
+                # Only the controller supplies this correlation. A demand
+                # annotation cannot claim a previous ConfigMap's history.
+                r["plan_uid"] = meta.get("uid")
                 requests[r["id"]] = r
                 targets[r["id"]] = (base+"/"+meta["name"], meta, prior)
             marker = (page.get("metadata") or {}).get("continue")
@@ -440,6 +664,17 @@ class Share:
                           path=key("switch") if switch else getattr(engine, "_storage_key", key("serial", self.id)),
                           done=len(plan["members"])-left,
                           bytes=moved_bytes(samples) if not switch else 0)
+            # A performance hint only. A manual selection, a first pass or
+            # a block-device group must retain its ordinary pacing policy.
+            if (not switch and not report["manual"] and plan.get("fidelity") == "posix"
+                    and len(plan["members"]) >= 16 and engine.journal.get("finalRequested") is True):
+                report["finalFiles"] = True
+                report["progressAt"] = report["at"]
+            if (switch and plan.get("fidelity") == "posix" and plan.get("runVolumeInventory") is True
+                    and plan.get("parallelCopies") == "auto" and "copyLimit" not in plan
+                    and len(plan["members"]) >= 16):
+                report["bulkSwitch"] = True
+                report["progressAt"] = report["at"]
             try:
                 sent = time.monotonic()
                 annotations = self._patch(report)

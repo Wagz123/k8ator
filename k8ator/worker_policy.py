@@ -55,11 +55,13 @@ def configure_files(spec):
         spec["containers"][0].setdefault("env", []).append({"name": "K8ATOR_CHECK_FILE_LABELS", "value": "1"})
 
 
-def configure_reader(namespace, job, *, startup=False):
-    if file_owner_enabled(namespace):
+def configure_reader(namespace, job, *, startup=False, plan=None):
+    if file_owner_enabled(namespace) or plan and plan.get("runFileAccess"):
+        from .run_access import label_policy
         spec = job["spec"]["template"]["spec"]
         spec["containers"][0]["securityContext"] = file_access(writing=False)
         configure_files(spec)
+        label_policy(spec, plan)
     if os.environ.get("K8ATOR_POD_PREFLIGHT") == "1":
         from .fs_recovery import enable_reader_retry
         mount_gate.arm(job["spec"]["template"])
@@ -169,7 +171,7 @@ def restart_groups(plan, pods):
 
 
 def pin_restart_groups(plan, kube, token):
-    if not plan.get("fileOwners") or os.environ.get("K8ATOR_VERIFY_VOLUME_LABELS") != "1":
+    if not plan.get("fileOwners") or (not plan.get("runFileAccess") and os.environ.get("K8ATOR_VERIFY_VOLUME_LABELS") != "1"):
         return
     ns = quote(plan["namespace"], safe="")
     pods = kube("GET", f"/api/v1/namespaces/{ns}/pods", None, token)
@@ -230,7 +232,7 @@ def check_admission(rendered, kube, token):
                 job["spec"]["template"]["spec"]["containers"][0]["command"].append("--native-nfs4-acl")
         if plan.get("linkAware"):
             job["spec"]["template"]["spec"]["containers"][0]["command"].append("--link-aware")
-        configure_reader(ns, job)
+        configure_reader(ns, job, plan=plan)
         template = job["spec"]["template"]
         pod = dict(apiVersion="v1", kind="Pod", metadata={"namespace":ns}, spec=template["spec"])
         _check_pod(kube, token, ns, pod, "independent reader")

@@ -431,6 +431,8 @@ class WorkerIdentityTests(unittest.TestCase):
 
         class Api:
             def get(self, path):
+                if "/configmaps/" in path:
+                    return None  # Fresh run, no earlier executor.
                 if path.endswith("/src"):
                     return {"metadata": {"uid": "changed"}, "spec": {"volumeName": "pv-src"}}
                 if path.endswith("/pv-src"):

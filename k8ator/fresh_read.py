@@ -10,7 +10,7 @@ import os
 import re
 from itertools import chain
 
-from . import fs_recovery
+from . import fs_recovery, unix_nfs
 from .image_pull import worker_spec
 from .fidelity import GATED_PROFILES, capture
 from .scan_walk import ScanError, escape_path, manifest_tree
@@ -507,7 +507,7 @@ def main(argv=None):
     parser.add_argument("--mount", action="append", required=True, help="name=/path")
     parser.add_argument("--profile", default="posix")
     parser.add_argument("--link-aware", action="store_true")
-    parser.add_argument("--unix-nfs", choices=("source", "destination", "both", "shared"))
+    parser.add_argument("--unix-nfs", choices=unix_nfs.DIRECTIONS)
     parser.add_argument("--unix-posix-acl", action="store_true")
     parser.add_argument("--native-nfs4-acl", action="store_true")
     parser.add_argument("--termination-report", choices=["/dev/termination-log"])
@@ -534,14 +534,14 @@ def read_all(args):
         paths[name] = path
         fs_recovery.probe(path)
     if getattr(args, "unix_nfs", None):
-        from .unix_nfs import worker, network_side
+        from .unix_nfs import worker, mount_role
         acl = getattr(args, "unix_posix_acl", False)
         native = getattr(args, "native_nfs4_acl", False)
         if native and (args.unix_nfs != "both" or not args.link_aware or acl):
             raise ValueError("Expected native NFSv4 ACL verification")
         if args.profile != "posix" or (acl and not args.link_aware):
             raise ValueError("Expected Unix NFS verification mounts")
-        with worker([(p, True, network_side(args.unix_nfs, "destination")) for p in paths.values()], posix_acl=acl, native_acl=native, shared=args.unix_nfs == "shared"):
+        with worker([(p, True, mount_role(args.unix_nfs, "destination")) for p in paths.values()], posix_acl=acl, native_acl=native):
             if args.link_aware:
                 from .link_stage import verify
                 reported = {name: verify(path) for name, path in paths.items()}

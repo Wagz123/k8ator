@@ -7,7 +7,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 mkdir -p "$1"
 out=$(cd "$1" && pwd)
 cd "$repo/deploy/helm"
-version=0.2.1-beta.1
+version=0.2.1-beta.2
 helm lint --strict k8ator
 helm lint --strict k8ator --set 'watchNamespaces[0]=ledger'
 package="$out/k8ator-$version.tgz"

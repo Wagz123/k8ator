@@ -31,6 +31,7 @@ from .group_cutover import (
     normalize_plan,
     plan_config_name,
     bulk_inventory_enabled,
+    coordinator_account,
     same_node_affinity,
     source_worker,
     render_bundle,
@@ -41,7 +42,7 @@ DNS = re.compile(r"[a-z0-9](?:[-a-z0-9]{0,38}[a-z0-9])?")
 SUBDOMAIN = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?(?:\.[a-z0-9](?:[-a-z0-9]*[a-z0-9])?)*")
 QUALIFIED_FILESYSTEMS = frozenset(("ext4", "xfs"))
 SHARED_PROTOCOL = {"nfs", "nfs4", "cifs", "smb", "smb3"}
-REQUEST_KEYS = {"namespace", "runId", "sourceClaim", "destinationClaim", "targetStorageClass", "quiesce", "scale", "pauseManager", "blockGeometry", "externalWriterExclusion"}
+REQUEST_KEYS = {"volumeAccess", "namespace", "runId", "sourceClaim", "destinationClaim", "targetStorageClass", "quiesce", "scale", "pauseManager", "blockGeometry", "externalWriterExclusion"}
 RESTORE_KEYS = {"namespace", "runId"}
 SCALE_KEYS = {"apiVersion", "kind", "name"}
 FORBIDDEN = {
@@ -585,6 +586,9 @@ def _require_adoption(current, desired):
     if _owner_uids(current) != _owner_uids(desired):
         raise CutoverAdmissionError("Existing object owner UID does not match this plan", status=409, code="adopt-unrelated")
     kind = desired["kind"]
+    if kind == "ClusterRole" and (desired_meta.get("annotations") or {}).get("k8ator.example/plan-sha256") != (
+            current_meta.get("annotations") or {}).get("k8ator.example/plan-sha256"):
+        raise CutoverAdmissionError("Stored access approval differs from this run", status=409, code="plan-conflict")
     if kind == "ConfigMap" and desired.get("immutable") and not current.get("immutable"):
         raise CutoverAdmissionError("The reservation plan must be immutable", status=409, code="plan-conflict")
     if kind == "ConfigMap" and (current.get("data") or {}) != (desired.get("data") or {}):
@@ -1305,6 +1309,14 @@ def admit(token, payload, *, image, kube, read_class, execute, probe=None, captu
                     trace={"writes": False, "reasons": reasons},
                 )
     device_group = block_device_group() if block else None
+    if "volumeAccess" in payload:
+        from .run_access import request, RAW
+        if not block or not expected or device_group is not None or not execute or capture_plan is not None:
+            raise CutoverAdmissionError("Device approval needs a direct, pinned raw migration.", code="invalid-request")
+        try:
+            device_group = request(payload, RAW)["group"]
+        except ValueError as error:
+            raise CutoverAdmissionError(str(error), code="invalid-request") from error
     geometry = payload.get("blockGeometry", "exact")
     compared = _capacity_trace(source, destination, geometry)
     plan = _server_plan(payload, image, actions, source["pv"], destination["pv"], "Block" if block else "Filesystem", device_group, not payload["targetStorageClass"])
@@ -1313,6 +1325,11 @@ def admit(token, payload, *, image, kube, read_class, execute, probe=None, captu
         plan["members"][0].update(reservation_for_pair(kube,token,namespace,plan["members"][0],
             kube("GET",f"/api/v1/namespaces/{namespace}/persistentvolumeclaims/"+destination["name"],None,token),
             kube("GET","/api/v1/persistentvolumes/"+destination["pv"],None,token)))
+    if block and "volumeAccess" in payload:
+        plan["namespaceUid"] = _namespace_uid(kube, token, namespace)
+        if not discovery.matches_operation(plan):
+            raise CutoverAdmissionError("The namespace changed during device approval.", status=409, code="plan-conflict")
+        plan["runDeviceAccess"] = True
     if block and geometry == "zero-tail":
         plan["members"][0].update(blockGeometry=geometry, blockCapacities=compared["capacity"])
     from .fidelity import file_owner_enabled
@@ -1430,9 +1447,11 @@ def restore_job_name(namespace, run_id):
 
 def _check_ownership_policy(plan):
     from .fidelity import file_owner_enabled
-    if "restartGroups" in plan and os.environ.get("K8ATOR_VERIFY_VOLUME_LABELS") != "1":
+    from .run_access import allowed
+    approved = allowed(plan)
+    if "restartGroups" in plan and not approved and os.environ.get("K8ATOR_VERIFY_VOLUME_LABELS") != "1":
         raise CutoverAdmissionError("This plan requires SELinux label checks", status=409, code="owner-policy")
-    if plan.get("fileOwners") and not file_owner_enabled(plan["namespace"]):
+    if plan.get("fileOwners") and not approved and not file_owner_enabled(plan["namespace"]):
         raise CutoverAdmissionError("File ownership access is no longer enabled here",status=409,code="owner-policy")
     configured = json.loads(os.getenv("K8ATOR_WORKLOAD_POLICIES") or "[]")
     for observed in plan.get("observedOwners", []):
@@ -1471,6 +1490,14 @@ def admit_resume(token, payload, *, image, kube):
     if (not isinstance(plan, dict) or not discovery.matches_operation(plan) or not image or plan.get("image") != image
             or plan.get("namespace") != namespace or plan.get("runId") != run_id):
         raise CutoverAdmissionError("Saved cutover identities or worker image differ", status=409, code="plan-conflict")
+    from .run_access import check_stored
+    try:
+        check_stored(plan, stored, lambda: read("run grant", run_object_name(namespace, run_id),
+                                                "/apis/rbac.authorization.k8s.io/v1/clusterroles"),
+                     lambda: read("run binding", run_object_name(namespace, run_id),
+                                  "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings"))
+    except ValueError as error:
+        raise CutoverAdmissionError(str(error), status=409, code="plan-conflict") from error
     _check_ownership_policy(plan)
     objects = render_bundle(plan, saved=True)
     from .worker_policy import check_admission
@@ -1558,7 +1585,7 @@ def admit_restore(token, payload, *, image, kube, abort=False):
                 "metadata": {"labels": {"k8ator.example/group-cutover-run": run_id}},
                 "spec": worker_spec({
                     "restartPolicy": "Never",
-                    "serviceAccountName": run_object_name(namespace, run_id),
+                    "serviceAccountName": coordinator_account(plan),
                     "automountServiceAccountToken": True,
                     "containers": [{
                         "name": "cutover", "image": image, "imagePullPolicy": "IfNotPresent",
@@ -1578,7 +1605,18 @@ def admit_restore(token, payload, *, image, kube, abort=False):
     if any(m.get("volumeMode") == "Block" for m in plan["members"]):
         from . import raw_policy
         raw_policy.configure(job, os.getenv(raw_policy.MODE) in ("1", "auto"))
-    if plan.get("ownership") or plan.get("observedOwners"):
+    from .run_access import check_stored, shared_policy
+    shared_policy(job["spec"]["template"]["spec"], plan)
+    try:
+        check_stored(plan, stored, lambda: kube("GET", "/apis/rbac.authorization.k8s.io/v1/clusterroles/"
+                                               + run_object_name(namespace, run_id), None, token),
+                     lambda: kube("GET", "/apis/rbac.authorization.k8s.io/v1/clusterrolebindings/"
+                                  + run_object_name(namespace, run_id), None, token))
+    except ValueError as error:
+        raise CutoverAdmissionError(str(error), status=409, code="plan-conflict") from error
+    if plan.get("runVolumeInventory"):
+        _ssar(kube, token, "", "list", "", "persistentvolumes")
+    if plan.get("ownership") or plan.get("observedOwners") or plan.get("runFileAccess"):
         _check_ownership_policy(plan)
     if plan.get("ownership"):
         ownership.pod_access(job["spec"]["template"]["spec"],plan["ownership"])

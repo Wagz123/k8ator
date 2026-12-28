@@ -22,6 +22,227 @@ def grant(a, rows, now=100, **budget):
 
 
 class Pool(unittest.TestCase):
+    def recent(self):
+        a = cp.Allocator()
+        seed = row("seed", plan_uid="p")
+        for i in range(5):
+            seed["active"], = grant(a, [seed], 100+7*i)
+            seed["done"] += seed["active"]
+        self.assertIn(seed["path"], a.recent_seeds)
+        grant(a, [], 134)
+        return a
+
+    def test_verified_seed_can_hint_a_new_window_but_never_grants(self):
+        final = row("new", urgent=True, plan_uid="p")
+        a = self.recent()
+        self.assertEqual(grant(a, [final], 220), [5])
+        self.assertFalse(a.recent_seeds)
+        grant(a, [], 225)
+        self.assertEqual(grant(a, [final], 230), [2])
+        self.assertEqual(grant(self.recent(), [final], 220, maxCopies=1), [1])
+        self.assertEqual(grant(self.recent(), [dict(final, node=cp.key("host"), capacity=1)], 220), [1])
+
+    def test_peer_poll_order_does_not_discard_verified_seed(self):
+        peer = row("peer", plan_uid="q", urgent=True, at=220, finalFiles=True)
+        main = row("main", plan_uid="p", urgent=True, at=222, finalFiles=True)
+        first = self.recent()
+        direct = grant(first, [main, peer], 222)
+        joined = self.recent()
+        self.assertEqual(grant(joined, [peer], 220), [2])
+        self.assertEqual(grant(joined, [main, peer], 222), direct)
+        self.assertEqual(sum(direct), 5)
+        self.assertFalse(joined.recent_seeds or joined.join_until)
+        self.assertEqual(sum(grant(joined, [main, peer], 223, maxCopies=1)), 1)
+        self.assertEqual(grant(joined, [main, dict(peer, reserved=3)], 224, maxCopies=3)[0], 0)
+
+    def test_late_seed_hint_has_one_short_fresh_start_only(self):
+        for variant in ("stale", "delay", "noBulk", "different", "manual", "stall",
+                        "api", "early", "active", "ended", "gap", "oldHint"):
+            with self.subTest(variant=variant):
+                a = self.recent()
+                t = 307 if variant == "oldHint" else 220
+                peer = row("peer", plan_uid="q", urgent=True, at=t, finalFiles=True)
+                main = row("main", plan_uid="p", urgent=True, at=t+2, finalFiles=True)
+                grant(a, [peer], t)
+                now = t+2
+                if variant == "stale":
+                    peer["progressAt"] = t-6
+                elif variant == "delay":
+                    now = t+6
+                    main["at"] = peer["at"] = now
+                elif variant == "noBulk":
+                    del main["finalFiles"]
+                elif variant == "different":
+                    main["plan_uid"] = "r"
+                elif variant == "manual":
+                    peer["manual"] = True
+                    peer["want"] = 1
+                elif variant in ("stall", "api"):
+                    peer["slow"] = variant
+                elif variant == "early":
+                    main["urgent"] = False
+                elif variant == "active":
+                    peer["done"] = 1
+                elif variant == "ended":
+                    peer["id"] = cp.key("new-peer")
+                elif variant == "gap":
+                    grant(a, [], t+1)
+                self.assertLessEqual(sum(grant(a, [main, peer], now)), 2)
+                grant(a, [], now+1)
+                self.assertFalse(a.join_until)
+                self.assertEqual(grant(a, [dict(main, urgent=True)], now+2), [2])
+
+    def test_seed_hint_needs_same_plan_path_freshness_and_current_health(self):
+        final = row("new", urgent=True, plan_uid="p")
+        for override, when in [({"plan_uid": "new"}, 220), ({"plan_uid": None}, 220),
+                               ({"path": cp.key("other")}, 220), ({}, 309), ({}, 127),
+                               ({"urgent": False}, 220), ({"slow":"api"}, 220),
+                               ({"slow":"stall"}, 220), ({"manual":True,"want":1}, 220)]:
+            with self.subTest(override=override, when=when):
+                self.assertLessEqual(grant(self.recent(), [dict(final, **override)], when)[0], 2)
+
+    def test_old_pressure_and_new_controller_discard_seed_hints(self):
+        late = row("seed2", plan_uid="p", slow="api")
+        a = self.recent()
+        grant(a, [late], 142)
+        grant(a, [], 143)
+        final = row("new", urgent=True, plan_uid="p")
+        self.assertEqual(grant(a, [final], 160), [2])
+        self.assertEqual(grant(cp.Allocator(), [final], 160), [2])
+
+
+    def test_local_hold_and_recent_progress_avoid_a_second_full_backoff(self):
+        for signal in ("api", "stall"):
+            for variant in ("ok", "old", "unchanged", "manual", "new-peer", "still-slow", "other-pass"):
+                with self.subTest(signal=signal, variant=variant):
+                    f = cp.Feedback()
+                    rows = [row(k, active=1, finalFiles=True, urgent=True) for k in ("a","b")]
+                    self.assertEqual(f.update(rows, 100), 2)
+                    for t in (102, 105, 108):
+                        rows[0].update(slow=signal, at=t, done=t-100)
+                        rows[1].update(at=t, done=t-100, bytes=(t-100)*12000000)
+                        self.assertEqual(f.update(rows, t), 1)
+                    for r in rows:
+                        r.update(at=110, slow="", done=9)
+                    self.assertEqual(f.update(rows, 110), 1)
+                    if variant == "old":
+                        rows[0]["at"] = 105
+                    if variant == "unchanged":
+                        rows[0]["done"] = 8
+                    if variant == "manual":
+                        rows[1]["manual"] = True
+                    if variant == "new-peer":
+                        rows[1]["id"] = cp.key("replacement")
+                    if variant == "still-slow":
+                        rows[1]["slow"] = signal
+                    if variant == "other-pass":
+                        rows[1].pop("finalFiles")
+                    self.assertEqual(f.update(rows, 112), 2 if variant == "ok" else 1)
+                    # No repeated increase from a duplicate report.
+                    self.assertEqual(f.update(rows, 113), 2 if variant == "ok" else 1)
+
+    def test_switch_progress_after_backoff_requires_fresh_confirmed_rebindings(self):
+        for case in ("healthy", "heartbeat", "unchanged", "other", "manual", "busy", "stale"):
+            with self.subTest(case=case):
+                report = row("run", urgent=True, active=2, phase="switch",
+                             bulkSwitch=True, want=8, maximum=8, progressAt=100)
+                feedback = cp.Feedback()
+                self.assertEqual(feedback.update([report], 100), 2)
+                for t in (102, 106, 108):
+                    report.update(at=t, progressAt=t, slow="api", done=t-100)
+                    self.assertEqual(feedback.update([report], t), 1)
+                report.update(at=114, progressAt=114, slow="", done=9)
+                report.update({"healthy": {}, "heartbeat": dict(progressAt=108),
+                               "unchanged": dict(done=8), "other": dict(bulkSwitch=False),
+                               "manual": dict(manual=True), "busy": dict(slow="api"),
+                               "stale": dict(at=108)}[case])
+                expected = 2 if case == "healthy" else 1
+                self.assertEqual(feedback.update([report], 114), expected)
+                self.assertEqual(feedback.update([report], 115), expected)
+
+    def test_two_windows_must_be_real_fresh_exits_in_one_automatic_phase(self):
+        for phase in ("copy", "switch"):
+            for count, change, expected in [
+                (4, {}, 4), (3, {}, 3), (1, {}, 2), (4, dict(progressAt=98), 2),
+                (4, dict(progressAt=True), 2), (4, dict(at=110), 2),
+                (4, dict(urgent=False), 2), (4, dict(slow="stall"), 1),
+                (4, dict(id=cp.key("adopted")), 2)
+            ]:
+                with self.subTest(phase=phase, count=count, change=change):
+                    f = cp.Feedback()
+                    r = row("grant", urgent=True, phase=phase, finalFiles=phase=="copy",
+                            bulkSwitch=phase=="switch", active=2)
+                    self.assertEqual(f.update([r], 100), 2)
+                    r.update(done=count, at=104, progressAt=104)
+                    r.update(change)
+                    self.assertEqual(f.update([r], 104), expected)
+                    self.assertEqual(f.update([r], 105), expected)
+
+    def test_fast_switch_recovery_never_spends_draining_or_reserved_seats(self):
+        a = cp.Allocator()
+        plans = [row(str(i), phase="switch", path=cp.key("switch"), want=8,
+                     maximum=8, active=1, urgent=True, bulkSwitch=True) for i in (1, 2)]
+        self.assertEqual(grant(a, plans, 100), [1, 1])
+        for r in plans:
+            r.update(at=104, done=2)
+        plans[0]["reserved"] = 3
+        first, other = grant(a, plans, 104, maxSwitches=3)
+        self.assertEqual(other, 0)
+        self.assertLessEqual(first, 3)
+        plans[0]["reserved"] = 1
+        now = grant(a, plans, 105, maxSwitches=3)
+        self.assertEqual(sum(now), 3)
+        self.assertGreater(min(now), 0)
+
+    def test_early_turnover_needs_full_fresh_final_window(self):
+        for extra in ({},dict(manual=True),dict(finalFiles=False),dict(at=95),
+                      dict(urgent=False),dict(phase="switch"),dict(done=1),dict(slow="api")):
+            with self.subTest(extra=extra):
+                f = cp.Feedback()
+                r = row("a", urgent=True, active=2, finalFiles=True)
+                f.update([r],100)
+                r.update(at=103,done=2)
+                r.update(extra)
+                self.assertLessEqual(f.update([r],103),2)
+                if extra:
+                    self.assertLessEqual(f.update([r],104),2)
+                else:
+                    self.assertEqual(f.update([r],104),3)
+                    self.assertEqual(f.update([r],105),3)
+
+    def test_faster_probe_respects_outstanding_grants_and_hourly_limit(self):
+        a = cp.Allocator()
+        plans = [row(k, active=1, finalFiles=True, urgent=True) for k in ("a", "b")]
+        self.assertEqual(sum(grant(a,plans,maxCopies=2)),2)
+        for t in range(103,140,3):
+            for r in plans:
+                r.update(at=t,done=t-100,slow="api" if t<112 else "")
+            plans[0]["reserved"] = 2
+            plans[1]["reserved"] = 0
+            plans[1]["active"] = 0
+            self.assertEqual(grant(a,plans,t,maxCopies=2)[1],0)
+            self.assertLessEqual(sum(grant(a,plans,t,maxCopies=1)),1)
+
+    def test_aged_peers_make_progress_with_one_slot_during_delayed_startup(self):
+        a = self.recent()
+        rows = [row("final", urgent=True, plan_uid="p"), row("peer"), row("peer2")]
+        ran = [0, 0, 0]
+        for tick in range(100):
+            rows[0]["slow"] = "stall" if 6 <= tick < 15 else ""
+            counts = grant(a, rows, 200 + 3*tick, maxCopies=1)
+            self.assertLessEqual(sum(counts), 1)
+            for i, (r, allowed) in enumerate(zip(rows, counts)):
+                # A requested reduction cannot spend the old slot until
+                # the foreground report has acknowledged the new budget.
+                if r["active"]:
+                    r["active"] = 0
+                    ran[i] += 1
+                    r["done"] += 1
+                elif allowed:
+                    r["active"] = 1
+                r["reserved"] = max(allowed, r["active"])
+        self.assertTrue(all(n > 0 for n in ran), ran)
+
     def test_growth_above_eight_and_local_backoff(self):
         a = cp.Allocator()
         x, y = row("x"), row("y", path=cp.key("network"))
@@ -35,6 +256,156 @@ class Pool(unittest.TestCase):
         ca,cb = grant(a,[x,y],184)
         self.assertLess(ca,prev)
         self.assertEqual(cb, y["active"])
+
+    def test_urgent_growth_requires_a_full_window_and_obeys_pressure(self):
+        for urgent, count, expected in [(True, 4, 6), (True, 3, 5), (False, 4, 5)]:
+            f = cp.Feedback()
+            f.width = 4
+            r = row("main", urgent=urgent, active=4)
+            f.update([r], 100)
+            r["done"] = count
+            self.assertEqual(f.update([r], 107), expected)
+            r.update(slow="api", done=15)
+            self.assertLess(f.update([r], 114), expected)
+
+    def test_mixed_final_claim_sizes_recover_after_peer_pressure(self):
+        # A short receipt can replace an entire large receipt in a six
+        # second sample. The count of completed claims did not fall.
+        f = cp.Feedback()
+        rows = [row(name, urgent=True, active=1) for name in ("main","peer1","peer2")]
+        large, small = 12*1024*1024, 11*1024
+        self.assertEqual(f.update(rows, 100), 2)
+        rows[1]["slow"] = "api"
+        self.assertEqual(f.update(rows, 101), 1)
+        rows[1]["slow"] = ""
+        rows[1].update(done=1, bytes=large)
+        self.assertEqual(f.update(rows, 110), 1)
+        self.assertEqual(f.update(rows, 112), 2)
+        for i, index in enumerate([0,2,0,1]):
+            x = rows[index]
+            x["done"] += 2
+            x["bytes"] += 2*(large if index else small)
+            prior = f.width
+            for r in rows:
+                r["active"] = (prior + 2)//3
+            self.assertGreaterEqual(f.update(rows,119+7*i), prior)
+        self.assertGreaterEqual(f.width, 5)
+        # Actual storage regressions with no completed copies still cut.
+        for r in rows:
+            r["active"] = f.width
+        rows[0]["bytes"] += 1
+        prior = f.width
+        self.assertLess(f.update(rows, 150), prior)
+        self.assertEqual(f.reason, "slower")
+
+    def test_recovered_small_final_window_needs_both_fresh_rates(self):
+        for case in ("recovered", "stale", "mixed", "noBytes", "slow", "api", "stall", "peer", "manual"):
+            with self.subTest(case=case):
+                f = cp.Feedback()
+                r = row("bulk", urgent=True, active=5, finalFiles=True)
+                f.update([r], 100)
+                r.update(done=5, bytes=60000, at=107)
+                prior = f.update([r], 107)
+                r.update(done=6, bytes=61000, at=114)
+                cut = f.update([r], 114)
+                self.assertLess(cut, prior)
+                self.assertEqual(f.reason, "slower")
+                rows = [r]
+                r.update(done=10, bytes=110000, at=120)
+                if case == "stale":
+                    r["progressAt"] = 114
+                elif case == "mixed":
+                    r.pop("finalFiles")
+                elif case == "noBytes":
+                    r["bytes"] = 61000
+                elif case == "slow":
+                    r["done"] = 7
+                elif case in ("api", "stall"):
+                    r["slow"] = case
+                elif case == "peer":
+                    rows.append(row("peer", at=120, active=1, urgent=True, finalFiles=True))
+                elif case == "manual":
+                    r["manual"] = True
+                self.assertEqual(f.update(rows, 120), cut + (case == "recovered"))
+                self.assertEqual(f.update(rows, 121), cut + (case == "recovered"))
+                if case == "recovered":
+                    self.assertEqual(f.width, cut + 1)
+                    self.assertEqual(f.reason, "growth")
+                if case in ("api", "stall"):
+                    self.assertEqual(f.reason, case)
+                    self.assertGreaterEqual(f.hold, 130)
+
+    def test_declining_byte_and_completion_rates_still_reduce_urgent_grants(self):
+        f = cp.Feedback()
+        r = row("stream", urgent=True, active=8)
+        f.update([r], 100)
+        r.update(done=5, bytes=60000)
+        before = f.update([r], 107)
+        r.update(done=6, bytes=61000)
+        self.assertLess(f.update([r], 114), before)
+        self.assertEqual(f.reason, "slower")
+        r.update(done=10, bytes=180000)
+        self.assertEqual(f.update([r], 121), 2)
+
+    def test_small_samples_do_not_hold_an_urgent_path_for_twelve_seconds(self):
+        for outcome in ("recovery", "decline", "stall", "api"):
+            f = cp.Feedback()
+            r = row("main", urgent=True, active=8)
+            f.update([r], 100)
+            r.update(done=3, bytes=33000)
+            prior = f.update([r], 107)
+            r.update(done=5, bytes=55000)
+            # A single late completion makes a three-receipt sample
+            # appear one third slower. Hold the width for one observation.
+            self.assertEqual(f.update([r], 114), prior)
+            self.assertEqual(f.reason, "steady")
+            if outcome in ("api", "stall"):
+                r.update(slow=outcome)
+                self.assertLess(f.update([r], 115), prior)
+                self.assertEqual(f.reason, outcome)
+            else:
+                r.update(done=8 if outcome == "recovery" else 7,
+                         bytes=88000 if outcome == "recovery" else 77000)
+                if outcome == "decline":
+                    self.assertLess(f.update([r], 121), prior)
+                else:
+                    self.assertGreater(f.update([r], 121), prior)
+
+    def test_active_urgent_peers_probe_only_after_confirmed_turnover(self):
+        rows = [row(str(n), urgent=True, active=1) for n in range(3)]
+        f = cp.Feedback()
+        self.assertEqual(f.update(rows, 100), 2)
+        self.assertEqual(f.update(rows, 107), 2)
+        rows[0].update(done=2, bytes=22000)
+        self.assertEqual(f.update(rows, 108), 4)
+        rows[1].update(slow="api")
+        self.assertLess(f.update(rows, 109), 4)
+
+    def test_membership_resets_urgent_receipt_comparison(self):
+        f = cp.Feedback()
+        main, peer = row("main", urgent=True), row("peer", urgent=True)
+        f.update([main], 100)
+        main.update(done=2, bytes=11000)
+        f.update([main], 107)
+        self.assertGreater(f.completion_rate, 0)
+        f.update([main,peer], 108)
+        self.assertIsNone(f.completion_rate)
+
+    def test_sustained_explicit_pressure_keeps_mixed_path_closed_to_growth(self):
+        f = cp.Feedback()
+        rows = [row(name, urgent=True, active=2) for name in ("main","peer")]
+        f.width = 6
+        for pressure in ("api", "stall"):
+            for i in range(8):
+                rows[0]["done"] += 3
+                rows[0]["bytes"] += 3*11*1024
+                rows[1]["done"] += 1
+                rows[1]["bytes"] += 12*1024*1024
+                rows[1]["slow"] = pressure
+                before = f.width
+                self.assertLessEqual(f.update(rows,100+7*rows[1]["done"]),before)
+                self.assertEqual(f.reason,pressure)
+        self.assertEqual(f.width, 2)  # Half of four in-flight helpers.
 
     def test_regression_and_stalled_feedback(self):
         a = cp.Allocator()

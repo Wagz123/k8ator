@@ -15,12 +15,31 @@ from . import worker_labels
 SIDES = ("source", "destination")
 # "shared" reuses writer exclusion and the Unix archive contract. The
 # kernel protocol is checked after publication even if CSI omits fsType.
-DIRECTIONS = (*SIDES, "both", "shared")
+# One immutable direction identifies the role of each mount. A worker must
+# not infer a role from a driver name or accept a different export type.
+MOUNT_ROLES = {
+    "source": ("nfs", "disk"),
+    "destination": ("disk", "nfs"),
+    "both": ("nfs", "nfs"),
+    "shared": ("shared", "shared"),
+    "shared-nfs": ("shared", "nfs"),
+    "nfs-shared": ("nfs", "shared"),
+    "shared-disk": ("shared", "disk"),
+    "disk-shared": ("disk", "shared"),
+}
+DIRECTIONS = tuple(MOUNT_ROLES)
+SHARED_PAIRS = tuple(k for k, roles in MOUNT_ROLES.items() if "shared" in roles)
+TWO_EXPORTS = tuple(k for k, roles in MOUNT_ROLES.items() if "disk" not in roles)
 # Only accept additional kernel filesystem types explicitly qualified by the operator.
 SHARED = frozenset(filter(None, os.getenv("K8ATOR_SHARED_FILESYSTEMS", "").split(",")))
-if any(not re.fullmatch("[a-z0-9_-]{1,32}", name) or name in {
-    "ext4", "xfs", "nfs", "nfs4", "cifs", "smb", "smb3", "overlay", "tmpfs", "fuse"
-} for name in SHARED):
+
+
+def kernel_type(name):
+    return (isinstance(name, str) and bool(re.fullmatch("[a-z0-9_-]{1,32}", name))
+            and name not in {"ext4", "xfs", "nfs", "nfs4", "cifs", "smb", "smb3", "overlay", "tmpfs", "fuse"})
+
+
+if any(not kernel_type(name) for name in SHARED):
     raise ValueError("Invalid shared kernel filesystem policy")
 SHARED_DECLARATIONS = SHARED | {"", None}
 NETWORK = {"nfs", "nfs4"}
@@ -38,14 +57,20 @@ def archive_policy(options):
     acl = options.get("unixPosixAcl", False)
     native = options.get("nativeNfs4Acl", False)
     return (type(acl) is bool and type(native) is bool
-            and (options.get("unixNfs") != "shared" or acl and not native)
+            and (options.get("unixNfs") not in SHARED_PAIRS or acl and not native)
             and (not native or not acl and options.get("unixNfs") == "both")
             and options.get("unixModeOnly") is (not (acl or native))
             and (not (acl or native) or options.get("linkAware") is True))
 
 
+def mount_role(direction, side):
+    if direction not in DIRECTIONS or side not in SIDES:
+        raise ValueError("Unknown Unix filesystem pair or side")
+    return MOUNT_ROLES[direction][SIDES.index(side)]
+
+
 def network_side(direction, side):
-    return direction in (side, "both", "shared")
+    return direction in DIRECTIONS and mount_role(direction, side) != "disk"
 
 
 def plan_side(plan, members):
@@ -76,11 +101,11 @@ def dashboard_settings(namespace):
     return os.getenv("K8ATOR_STATE_STORAGE_CLASS") or None
 
 
-def dashboard_request(payload, namespace, members):
+def dashboard_request(payload, namespace, members, *, approval=None):
     """Validate operator assertions separately from the actual PV and mount checks."""
     if not {"unixNfs", "unixModeOnly", "unixPosixAcl", "nativeNfs4Acl", "externalWriterExclusion"}.intersection(payload):
         return {}
-    scratch = dashboard_settings(namespace)
+    scratch = approval["scratchClass"] if approval else dashboard_settings(namespace)
     if not scratch:
         raise ValueError("Unix NFS needs a managed file owner namespace, a scratch class and no required SELinux labels.")
     if (payload.get("unixNfs") not in DIRECTIONS or not archive_policy(payload)
@@ -96,6 +121,7 @@ def dashboard_request(payload, namespace, members):
                                           "parallelCopies", "warm", "selinux"))):
         raise ValueError("Choose one or two stages for matching filesystem pairs without clones or snapshots.")
     return dict(unixNfs=payload["unixNfs"], unixModeOnly=payload["unixModeOnly"],
+                **({"runSharedType": approval["sharedFilesystem"]} if approval and payload["unixNfs"] in SHARED_PAIRS else {}),
                 **({"nativeNfs4Acl": True} if payload.get("nativeNfs4Acl") else {}),
                 **({"unixPosixAcl": True} if payload.get("unixPosixAcl") else {}), externalWriterExclusion="operator-asserted",
                 stateStorageClass=scratch, fileOwners=True, parallelCopies=1 if len(members) == 1 else "auto")
@@ -118,7 +144,11 @@ def dashboard_pair(options, source, destination, source_pv, destination_pv):
                 or not spec.get("volumeName") or spec["volumeName"] != pv["metadata"].get("name")
                 or any(not meta.get(k) or meta[k] != ref.get(k) for k in ("uid", "name", "namespace"))):
             raise ValueError("Both migration claims must still be bound to the reviewed volumes.")
-    problems = pair_problems(source_pv, destination_pv, source, destination, "posix", unix_nfs=side)
+    # Each mixed endpoint and every one-run shared approval needs a CSI declaration. Never
+    # infer a filesystem from the driver name, access mode or the StorageClass.
+    selected = options.get("runSharedType")
+    problems = pair_problems(source_pv, destination_pv, source, destination, "posix",
+                             unix_nfs=side, shared_type=selected)
     if problems:
         raise ValueError(" · ".join(problems))
 
@@ -132,22 +162,33 @@ def unique_volume(seen, pv):
     seen.add(identity)
 
 
-def validate_pair(source, target, side, fidelity):
+def validate_pair(source, target, side, fidelity, *, shared_type=None):
     from .static_volume import classify
     if side not in DIRECTIONS or fidelity != "posix":
         return ["A Unix NFS pair requires an explicitly selected filesystem export"]
     access = (source.get("spec") or {}).get("accessModes")
-    if access != ["ReadWriteOnce"] and not (side in ("both", "shared") and access == ["ReadWriteMany"]):
-        return ["Select matching RWO claims, or RWX for two NFS shares"]
+    if access != ["ReadWriteOnce"] and not (side in TWO_EXPORTS and access == ["ReadWriteMany"]):
+        return ["Select matching RWO claims, or RWX for two network shares"]
+    if shared_type is not None and (side not in SHARED_PAIRS or not kernel_type(shared_type)):
+        return ["Invalid approved shared filesystem type"]
     for name, pv in zip(SIDES, (source, target)):
         info = classify(pv)
         spec = pv.get("spec") or {}
         csi = spec.get("csi") or {}
-        kinds = SHARED_DECLARATIONS if side == "shared" else NETWORK if network_side(side, name) else LOCAL
+        role = mount_role(side, name)
+        if role == "shared":
+            if shared_type is not None and csi.get("fsType") != shared_type:
+                return ["Each shared CSI volume must declare the approved kernel filesystem type"]
+            # With no declaration only a scoped installation can qualify the
+            # mount. Mixed pairs always need an explicit role on each side.
+            kinds = ({shared_type} if shared_type else
+                     SHARED_DECLARATIONS if side == "shared" else SHARED)
+        else:
+            kinds = NETWORK if role == "nfs" else LOCAL
         if (info.get("classification") != "dynamic-csi" or not csi.get("driver")
                 or info.get("provisionedBy") != csi["driver"] or csi.get("fsType") not in kinds
                 or spec.get("volumeMode") != "Filesystem" or spec.get("accessModes") != access):
-            return ["Choose dynamically provisioned matching CSI shares, or an NFS share and an ext4 or XFS disk"]
+            return ["Check the direction, declared filesystem types, access modes and dynamic CSI provisioning"]
     return []
 
 
@@ -180,7 +221,7 @@ def mount_policy(table, path, readonly, network, *, shared=False):
 
 
 @contextmanager
-def worker(mounts, *, posix_acl=False, native_acl=False, shared=False):
+def worker(mounts, *, posix_acl=False, native_acl=False):
     global _devices, _posix_acl, _native_acl
     if _devices is not None or worker_labels.active() or os.getenv("K8ATOR_CHECK_FILE_LABELS") == "1":
         raise ValueError("Unix NFS cannot transfer persistent SELinux policy")
@@ -189,8 +230,11 @@ def worker(mounts, *, posix_acl=False, native_acl=False, shared=False):
     mounts = tuple(mounts)
     # Read-only grouped verification can mount sibling exports on one NFS
     # superblock. Never use inode differences to authorize a writable pair.
-    read_group = all(ro and network for _, ro, network in mounts)
-    for path, ro, network in mounts:
+    read_group = all(ro and role != "disk" for _, ro, role in mounts)
+    for path, ro, role in mounts:
+        if role not in ("disk", "nfs", "shared"):
+            raise ValueError("Unknown filesystem mount role")
+        network, shared = role != "disk", role == "shared"
         if shared and (not posix_acl or native_acl):
             raise ValueError("Shared POSIX filesystems require the Linux ACL and link checks")
         policy = mount_policy(table, path, ro, network, shared=shared)

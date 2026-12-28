@@ -48,6 +48,107 @@ def independent(volumes, node, drivers, *, binding_only=False):
     return len(pools) <= 1 and bool(handles or paths)
 
 
+class StartupPacer:
+    """Space refills after observed Pod startup delays. Never issue a grant."""
+
+    def __init__(self, clock):
+        self.clock = clock
+        self.pending = {}
+        self.until = self.next_start = 0
+        self.deferred = 0
+        self.delayed = set()
+        self.waiting = {}
+        self.cap = None
+        self.cap_until = 0
+        self.backlogs = self.peak_waiting = 0
+        self.exits = set()
+        self.exit_hint = None
+        self.verified_at = None
+
+    def verified(self):
+        self.verified_at = self.clock()
+
+    def can_poll(self, reason):
+        # A throughput cut already withholds launches in the broker. Avoid
+        # imposing a second slowdown on permit checks for admitted work after
+        # a verified exit. A container termination hint alone is insufficient.
+        if reason == "slower":
+            return self.verified_at is not None and 0 <= self.clock() - self.verified_at < 6
+        return reason not in ("stall", "api", "waiting")
+
+    def follow_exit(self):
+        """Offer at most one follow-up poll per observed exit, never a slot."""
+        hint, self.exit_hint = self.exit_hint, None
+        return hint is not None and 0 <= self.clock() - hint < 1
+
+    def observe(self, expected, pod):
+        # Only a fresh observation of this exact worker can extend pacing.
+        # A missing watch event, replaced Pod or stale entry must never
+        # strand a plan. Normal UID checks still decide whether to abort.
+        now = self.clock()
+        meta = pod.get("metadata") or {}
+        if not expected or meta.get("uid") != expected:
+            return
+        status = pod.get("status") or {}
+        # Kubelet can publish a final container status before finishing Pod
+        # teardown. Keep the slot and all receipt checks until Succeeded.
+        containers = status.get("containerStatuses") or []
+        if (expected not in self.exits and not meta.get("deletionTimestamp")
+                and status.get("phase") == "Running" and len(containers) == 1
+                and containers[0].get("name") == "copy"):
+            finished = (containers[0].get("state") or {}).get("terminated") or {}
+            if (finished.get("exitCode") == 0 and finished.get("reason") == "Completed"
+                    and finished.get("finishedAt")):
+                self.exits.add(expected)
+                self.exit_hint = now
+        ready = any(c.get("type") == "Ready" and c.get("status") == "True"
+                    for c in status.get("conditions") or ())
+        if (meta.get("deletionTimestamp") or status.get("phase") != "Pending"
+                or ready or not (pod.get("spec") or {}).get("nodeName")):
+            self.pending.pop(expected, None)
+            self.waiting.pop(expected, None)
+            return
+        first = self.pending.setdefault(expected, now)
+        if now - first >= 2:
+            self.until = now + 6
+            self.delayed.add(expected)
+            self.waiting[expected] = now
+
+    def constrain(self, desired, active):
+        """Do not grow into a queue of Pods that have not begun executing.
+
+        Only count current helper UIDs seen Pending across multiple polls.
+        Keep one seat for probing startup. Withhold the extra delayed seats
+        from the next demand report, never from work already in flight. Hold
+        one ceiling per episode so polling cannot repeatedly halve a plan.
+        Retain at least half the current window for independent pairs. The
+        ordinary API, grant and sustained stall checks may cut it further.
+        """
+        now = self.clock()
+        if now >= self.cap_until:
+            self.cap = None
+        delayed = sum(0 <= now - self.waiting[uid] < 6 for uid in active if uid in self.waiting)
+        self.peak_waiting = max(self.peak_waiting, delayed)
+        if delayed >= 2:
+            if self.cap is None:
+                self.cap = max((len(active) + 1) // 2, len(active) - delayed + 1)
+                self.backlogs += 1
+            self.cap_until = now + 6
+        return min(desired, self.cap) if self.cap is not None else desired
+
+    def defer(self, active):
+        # Never wait with an idle grant. Scope the spacing to one queue
+        # and at most one polling turn per burst, even under stale status.
+        now = self.clock()
+        if active and now < self.until and now < self.next_start:
+            self.deferred += 1
+            return True
+        return False
+
+    def launched(self):
+        self.next_start = self.clock() + .6
+
+
 class Window:
     """Reduce admission on slow control requests or stalled helpers. Never cancel running work."""
     def __init__(self, maximum, clock=time.monotonic):
@@ -59,6 +160,10 @@ class Window:
         self.completed = 0
         self.previous = {}
         self.peak = 0
+        # A dashboard reason can outlive the helper that caused it. The broker
+        # needs a live signal or a lower grant can prevent recovery forever.
+        self.stalled = False
+        self.stall_recheck = None
 
     def adjust(self, active, polled, markers, *, completed=0, held=False, mounts=None):
         now = self.clock()
@@ -78,16 +183,32 @@ class Window:
             current[name] = (marker, changed, max(stage, ready))
             stale |= now-changed >= 30
         self.previous = current
+        # Back off while ANY helper is stalled. Once all stalled rows have made
+        # progress or left the queue, require a new completion or byte marker
+        # before clearing the signal. Do not raise the local limit to do this.
+        self.stalled = stale or (self.stalled and not advancing and active > 0)
+        if not self.stalled:
+            self.stall_recheck = None
         if held:
             # The pressure controller already adjusted the limit for this burst.
             self.since = now
             self.reason = "slow API responses"
         elif stale or (active and polled / active > 2):
             self.reason = "waiting for progress" if stale else "slow API responses"
-            self.limit = max(1, self.limit//2)
+            # Avoid treating every poll of one long mount as a separate
+            # incident. Continue halving a sustained stall once per feedback
+            # interval. Slow control requests always apply immediately.
+            if (not stale or polled / max(1,active) > 2 or self.stall_recheck is None
+                    or now >= self.stall_recheck):
+                self.limit = max(1, self.limit//2)
+                if stale:
+                    self.stall_recheck = now + 10
             self.since = now
         elif now-self.since >= 12 and active >= self.limit and advancing:
             self.limit = min(self.maximum, self.limit+1)
+            self.reason = "steady progress"
+            self.since = now
+        elif not self.stalled and self.reason == "waiting for progress":
             self.reason = "steady progress"
             self.since = now
         return self.limit

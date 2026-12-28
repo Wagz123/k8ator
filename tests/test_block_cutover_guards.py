@@ -155,7 +155,9 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(pod_delete["resourceNames"], [helper_pod_name("lab", "run1")])
 
     def test_quiesced_controllers_and_autoscalers_stay_ineligible(self):
-        claims = ["data", "data-nvme"]
+        # The StatefulSet generates data-db-0. Its bare template name alone
+        # does not refer to the separate PVC mounted by the Deployment.
+        claims = ["data", "data-nvme", "data-db-0"]
         deployment = {"kind": "Deployment", "metadata": {"name": "db"}, "spec": {"replicas": 0, "template": {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": "data"}}]}}}}
         stateful = {"kind": "StatefulSet", "metadata": {"name": "db"}, "spec": {"replicas": 0, "volumeClaimTemplates": [{"metadata": {"name": "data"}}]}}
         job = {"kind": "Job", "metadata": {"name": "batch"}, "spec": {"template": {"spec": {"volumes": [{"persistentVolumeClaim": {"claimName": "data-nvme"}}]}}}}

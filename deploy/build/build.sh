@@ -6,11 +6,14 @@ if [[ $# != 4 || ! $1 =~ ^(amd64|arm64)$ || ! $4 =~ ^[0-9a-f]{40}$ ]]; then
     exit 2
 fi
 arch=$1
-version=0.2.1-beta.1
+version=0.2.1-beta.2
 updates=$(cd "$2" && pwd)
 mkdir -p "$3"
 out=$(cd "$3" && pwd)
 revision=$4
+# Podman already uses --timestamp 0. Only pass the source date to SPDX.
+inventory_epoch=${SOURCE_DATE_EPOCH:-}
+unset SOURCE_DATE_EPOCH
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 src=$(mktemp -d)
 trap 'rm -rf -- "$src"' EXIT
@@ -54,7 +57,7 @@ common=(--network=none --pull=never --platform "linux/$arch"
 archive() {
     local name=$1 ref=$2 asset=$1-$version-$arch
     [[ $(podman image inspect --format '{{.Os}}/{{.Architecture}}' "$ref") == "linux/$arch" ]]
-    podman run --rm --arch "$arch" --pull=never --network=none --read-only -i --entrypoint python "$ref" - "$revision" "$asset" \
+    podman run --rm --arch "$arch" --pull=never --network=none --read-only -i --env "SOURCE_DATE_EPOCH=$inventory_epoch" --entrypoint python "$ref" - "$revision" "$asset" \
         < "$src/deploy/build/image-inventory.py" > "$out/$asset.spdx.json"
     skopeo --override-arch "$arch" copy "containers-storage:$ref" "docker-archive:$src/$asset.tar:ghcr.io/wagz123/$name:$version"
     gzip -n -1 -c "$src/$asset.tar" > "$out/$asset.tar.gz"

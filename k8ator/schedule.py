@@ -493,15 +493,17 @@ def _allowed(allow, principal, namespace, verb, group, resource, name=""):
         return bool(allow(principal, namespace, verb, group, resource))
 
 
-def authorize_requested(principal, plan, allow):
+def authorize_requested(principal, plan, allow, *, shared=True):
     """The caller must be allowed to perform the exact requested operations."""
     namespace = plan["namespace"]
-    if not _allowed(allow, principal, namespace, "create", "batch", "jobs"):
+    if shared and not _allowed(allow, principal, namespace, "create", "batch", "jobs"):
         raise ScheduleError("Caller cannot create the cutover Job in this namespace", status=403, code="forbidden")
     for name in (plan["sourcePv"], plan["destinationPv"]):
         for verb in ("get", "update", "patch"):
             if not _allowed(allow, principal, "", verb, "", "persistentvolumes", name):
                 raise ScheduleError(f"Caller cannot {verb} persistentvolume {name}", status=403, code="forbidden")
+    if not shared:
+        return
     for action in plan.get("scale") or []:
         plural = {"Deployment":"deployments", "StatefulSet":"statefulsets", "ReplicaSet":"replicasets"}.get(action["kind"])
         if not plural:

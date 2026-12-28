@@ -179,7 +179,8 @@ class UnixFiles(unittest.TestCase):
         def check(table, inode=42, writable=False, network=True):
             roots = [SimpleNamespace(st_dev=17, st_ino=n, st_mode=stat.S_IFDIR) for n in (41, inode)]
             with patch("pathlib.Path.read_text", return_value=table), patch.object(os, "stat", side_effect=roots):
-                with unix_nfs.worker([("/a", True, network), ("/b", not writable, network)]):
+                role = "nfs" if network else "disk"
+                with unix_nfs.worker([("/a", True, role), ("/b", not writable, role)]):
                     self.assertTrue(unix_nfs.active())
         check(pair)
         for table, options in (
@@ -349,7 +350,7 @@ class ConsoleRequest(unittest.TestCase):
         with patch("k8ator.worker_labels.start"), patch.object(fresh_read.fs_recovery, "probe"), \
                 patch.object(unix_nfs, "worker") as scope, patch.object(fresh_read, "verify_tree", return_value={}) as verify:
             self.assertEqual(0, fresh_read.read_all(args))
-            scope.assert_called_once_with([("/a", True, True), ("/b", True, True)], posix_acl=False, native_acl=False, shared=False)
+            scope.assert_called_once_with([("/a", True, "nfs"), ("/b", True, "nfs")], posix_acl=False, native_acl=False)
             self.assertEqual(2, verify.call_count)
             args.mount.append("a=/other")
             with self.assertRaises(ValueError):

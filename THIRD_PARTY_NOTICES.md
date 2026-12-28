@@ -1,12 +1,12 @@
-# Third-party notices for K8ator 0.2.1-beta.1
+# Third-party notices for K8ator 0.2.1-beta.2
 
 The project distributes its own source under the [Mozilla Public License 2.0](LICENSE). The independent components below retain their own licenses, copyrights and warranty disclaimers. The project license does not change the terms of those components.
 
 ## Obtain the source
 
-- [K8ator source for v0.2.1-beta.1](https://github.com/Wagz123/k8ator/tree/v0.2.1-beta.1) includes the application, scanner, Helm templates, build instructions and dependency locks.
-- [Download the corresponding third-party sources](https://github.com/Wagz123/k8ator/releases/download/v0.2.1-beta.1/k8ator-0.2.1-beta.1-third-party-sources.tar.gz) free of charge. The archive contains upstream sources, distribution recipes and patches for the GNU runtime components, XZ, CA data and other components. Read its README.md and verify the files against SHA256SUMS inside the archive. The [release page](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.1) lists the digest of the outer archive.
-- [Inventory](third_party/inventory.json) lists the packages for Linux AMD64 and ARM64, original package licenses and digests, source and recipe references, Python wheels, Go modules and Rust dependencies. [License texts](third_party/licenses/) contain upstream notices. For a copy detached from the repository, see the [versioned notice directory](https://github.com/Wagz123/k8ator/tree/v0.2.1-beta.1/third_party).
+- [K8ator source for v0.2.1-beta.2](https://github.com/Wagz123/k8ator/tree/v0.2.1-beta.2) includes the application, scanner, Helm templates, build instructions and dependency locks.
+- [Download the corresponding third-party sources](https://github.com/Wagz123/k8ator/releases/download/v0.2.1-beta.2/k8ator-0.2.1-beta.2-third-party-sources.tar.gz) free of charge. The archive contains upstream sources, distribution recipes and patches for the GNU runtime components, XZ, CA data and other components. Read its README.md and verify the files against SHA256SUMS inside the archive. The [release page](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.2) lists the digest of the outer archive.
+- [Inventory](third_party/inventory.json) lists the packages for Linux AMD64 and ARM64, original package licenses and digests, source and recipe references, Python wheels, Go modules and Rust dependencies. [License texts](third_party/licenses/) contain upstream notices. For a copy detached from the repository, see the [versioned notice directory](https://github.com/Wagz123/k8ator/tree/v0.2.1-beta.2/third_party).
 
 If a source link fails, report the affected release, component and image digest in the [issue tracker](https://github.com/Wagz123/k8ator/issues). Do not include credentials or cluster data.
 

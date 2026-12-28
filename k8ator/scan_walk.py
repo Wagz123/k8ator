@@ -63,6 +63,10 @@ class ScanError(ValueError):
     """The walk cannot prove a complete manifest."""
 
 
+class ScanMovement(ScanError):
+    """Incomplete observation. Only a live source can restart this summary."""
+
+
 def escape_component(raw):
     if not isinstance(raw, bytes):
         raise ScanError("a path component must be raw bytes")
@@ -473,6 +477,8 @@ def hash_regular_at(parent_fd, name, expected, stats):
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent_fd)
     except OSError as error:
+        if error.errno == errno.ENOENT and os.fsencode(name) != b"lost+found":
+            raise ScanMovement(f"{name!r} vanished before open; refusing") from error
         raise ScanError(f"{name!r} vanished or is unreadable; refusing") from error
     stats.open_file()
     try:
@@ -740,7 +746,11 @@ def manifest_tree(root, *, workers=None, batch=CHUNK, spill_at=8192, stats=None,
                                 batch_items = []
                     directory_after = os.fstat(dir_fd)
                     if directory_before.st_ctime_ns != directory_after.st_ctime_ns or directory_before.st_mtime_ns != directory_after.st_mtime_ns:
-                        raise ScanError("directory entries changed during enumeration; refusing")
+                        stable = ("st_dev", "st_ino", "st_mode", "st_uid", "st_gid", "st_nlink")
+                        if (directory_before.st_mtime_ns != directory_after.st_mtime_ns and
+                                all(getattr(directory_before, k) == getattr(directory_after, k) for k in stable)):
+                            raise ScanMovement("directory entries changed during enumeration; refusing")
+                        raise ScanError("directory identity or metadata changed during enumeration; refusing")
                     if batch_items:
                         submit(dir_fd, batch_items)
                 finally:
@@ -770,6 +780,14 @@ def manifest_tree(root, *, workers=None, batch=CHUNK, spill_at=8192, stats=None,
             # now owns the remaining spill and its directory.
             scratch.disarm()
             return manifest
+        except ScanMovement:
+            # Do not turn a concurrent read error or a second mutation into
+            # one retryable observation. Each task owns its own descriptor.
+            for future in futures:
+                failure = future.exception()
+                if failure is not None:
+                    raise ScanError("multiple failures during scan") from failure
+            raise
         finally:
             os.close(root_fd)
             stats.close_file()
@@ -797,6 +815,8 @@ def manifest_summary(root, *, scratch_quota=None):
         if result.returncode == 0:
             report = json.loads(result.stdout)
             return {key: report[key] for key in ("files", "bytes", "sha256")}
+        if result.returncode == 5:
+            raise ScanMovement("source or target changed during native enumeration")
         # Code 4 identifies an unsupported mount or working-set shape. Retry
         # through the bounded general scanner under exactly the same scratch limit.
         if result.returncode != 4:

@@ -14,6 +14,58 @@ import (
 	"testing"
 )
 
+func TestMovementExcludesMetadataIdentityAndOtherErrors(t *testing.T) {
+	root := t.TempDir()
+	fd, err := syscall.Open(root, syscall.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer syscall.Close(fd)
+	var st syscall.Stat_t
+	if err = syscall.Fstat(fd, &st); err != nil {
+		t.Fatal(err)
+	}
+	if err = stableDir(fd, st); err != nil {
+		t.Fatal(err)
+	}
+	st.Mtim.Sec--
+	if !moving(stableDir(fd, st)) {
+		t.Fatal("missed changed directory timestamp")
+	}
+	for _, change := range []func(*syscall.Stat_t){
+		func(s *syscall.Stat_t) { s.Mode ^= 1 },
+		func(s *syscall.Stat_t) { s.Uid++ },
+		func(s *syscall.Stat_t) { s.Gid++ },
+		func(s *syscall.Stat_t) { s.Ino++ },
+		func(s *syscall.Stat_t) { s.Dev++ },
+		func(s *syscall.Stat_t) { s.Nlink++ },
+	} {
+		prior := st
+		change(&prior)
+		if err = stableDir(fd, prior); err == nil || moving(err) {
+			t.Fatal("changed identity or metadata must refuse")
+		}
+	}
+	if err = os.Symlink("absent", filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		name string
+		kind uint8
+		want bool
+	}{
+		{"next-payload", syscall.DT_REG, true},
+		{"lost+found", syscall.DT_REG, false},
+		{"missing", syscall.DT_DIR, false},
+		{"link", syscall.DT_REG, false},
+	} {
+		_, _, err = open(fd, row{name: test.name, kind: test.kind}, st.Dev)
+		if err == nil || moving(err) != test.want {
+			t.Fatalf("unexpected classification for %s: %v", test.name, err)
+		}
+	}
+}
+
 func TestCanonicalRangesAndByteNames(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"a", "a."} {

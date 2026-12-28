@@ -287,15 +287,16 @@ def smb_volume(pv):
     return True
 
 
-def read_only_reasons(pv, *, frozen_nfs=False, frozen_smb=False, unix_shared=False):
+def read_only_reasons(pv, *, frozen_nfs=False, frozen_smb=False, unix_shared=False, shared_type=None):
     reasons = []
     spec = _spec(pv)
     modes = spec.get("accessModes") or []
     driver = (spec.get("csi") or {}).get("driver")
     # The caller validates both CSI declarations in validate_pair. An
     # undeclared shared type is usable only after an exact kernel mount check.
-    from .unix_nfs import SHARED_DECLARATIONS
-    shared = ((unix_shared and driver and (spec.get("csi") or {}).get("fsType") in ({"nfs", "nfs4"} | SHARED_DECLARATIONS))
+    from .unix_nfs import SHARED_DECLARATIONS, kernel_type
+    allowed = {shared_type} if kernel_type(shared_type) else {"nfs", "nfs4"} | SHARED_DECLARATIONS
+    shared = ((unix_shared and driver and (spec.get("csi") or {}).get("fsType") in allowed)
               or (frozen_nfs and isinstance(spec.get("nfs"), dict))
               or (frozen_smb and smb_volume(pv)))
     exclusive = (modes == ["ReadWriteOncePod"] and spec.get("volumeMode", "Filesystem") == "Filesystem"
@@ -545,12 +546,12 @@ def reservation_confirmed(pv, claim):
     return ref.get("uid") == meta.get("uid") and ref.get("name") == meta.get("name") and ref.get("namespace") == meta.get("namespace")
 
 
-def pair_problems(source_pv, destination_pv, source_claim, destination_claim, fidelity, *, split_local_block=False, split_local_files=False, unix_nfs=None):
+def pair_problems(source_pv, destination_pv, source_claim, destination_claim, fidelity, *, split_local_block=False, split_local_files=False, unix_nfs=None, shared_type=None):
     """Refusals for one pair. volumeName prebinding is not affinity proof."""
     reasons = []
+    from .unix_nfs import TWO_EXPORTS, network_side, validate_pair, mount_role
     if unix_nfs is not None:
-        from .unix_nfs import validate_pair
-        reasons.extend(validate_pair(source_pv, destination_pv, unix_nfs, fidelity))
+        reasons.extend(validate_pair(source_pv, destination_pv, unix_nfs, fidelity, shared_type=shared_type))
         if any(_spec(claim or {}).get("accessModes") != _spec(pv).get("accessModes")
                for claim, pv in ((source_claim, source_pv), (destination_claim, destination_pv))):
             reasons.append("NFS claim and PV access modes must match")
@@ -569,10 +570,11 @@ def pair_problems(source_pv, destination_pv, source_claim, destination_claim, fi
         if not info["ok"]:
             reasons.extend(f"{label} {item}" for item in info["reasons"])
             continue
-        if unix_nfs not in (label, "both", "shared"):
+        if not network_side(unix_nfs, label):
             reasons.extend(f"{label} {item}" for item in fidelity_reasons(pv, fidelity))
         if label == "destination" or fidelity in ("nfs4-frozen","smb-clone"):
-            reasons.extend(f"{label} {item}" for item in read_only_reasons(pv, frozen_nfs=fidelity == "nfs4-frozen", frozen_smb=fidelity == "smb-clone", unix_shared=unix_nfs in ("both", "shared")))
+            reasons.extend(f"{label} {item}" for item in read_only_reasons(pv, frozen_nfs=fidelity == "nfs4-frozen", frozen_smb=fidelity == "smb-clone", unix_shared=unix_nfs in TWO_EXPORTS,
+                             shared_type=shared_type if unix_nfs in TWO_EXPORTS and mount_role(unix_nfs, label) == "shared" else None))
         claim_mode = ((claim or {}).get("spec") or {}).get("volumeMode") or "Filesystem"
         if info["volumeMode"] != claim_mode:
             reasons.append(f"{label} volumeMode {info['volumeMode']} does not match the claim")

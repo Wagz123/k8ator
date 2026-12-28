@@ -50,7 +50,17 @@ def start(mounts):
     _expected = None
     if "K8ATOR_RESTART_GROUP" in os.environ:
         check_restart_root(os.stat("/src"), int(os.environ["K8ATOR_RESTART_GROUP"]))
-    if os.environ.get("K8ATOR_CHECK_FILE_LABELS") != "1":
+    mode = os.environ.get("K8ATOR_CHECK_FILE_LABELS")
+    if mode == "auto":
+        # Only full ext4/XFS mounts with observable labeling may use this
+        # policy. Unlabeled clusters still reject unknown security xattrs.
+        table = Path("/proc/self/mountinfo").read_text()
+        if not any(LABEL in os.listxattr(path, follow_symlinks=False) or
+                   any(len(cols) > 5 and cols[4] == path and "seclabel" in line
+                       for line in table.splitlines() for cols in [line.split()])
+                   for path, _ in mounts):
+            return
+    elif mode != "1":
         return
     process = Path("/proc/self/attr/current").read_bytes().rstrip(b"\0\n")
     # A process without categories cannot attest a categorized volume.

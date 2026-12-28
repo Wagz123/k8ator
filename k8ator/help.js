@@ -17,7 +17,7 @@
         "6. Finish the switch • One pass includes the switch. For two stages open Run history → Open run. Stop any remaining sources of changes you control before the scheduled switch. For an unscheduled switch, stop them before choosing Start final sync & switch.",
         "7. Check and restart • After the switch, choose Verify data. When every claim passes, choose Restart workloads or Resume reconciliation if offered. Start apps you stopped. Read an existing record and test a new write."
       ].join('\n'),
-      "Use empty, dedicated storage. Keep apps and other writers stopped through verification. A later write to the old volume can be lost at the switch. Check support first for shared folders and local disks on different nodes. K8ator has not been tested with KubeVirt. Keep K8ator installed while runs, schedules, checks or application holds remain open."
+      "Use empty, dedicated storage. Keep apps, Jobs and other clients that could change the data stopped through verification. A later write to the old volume can be lost at the switch. Check support first for shared folders and local disks on different nodes. This build has no verified KubeVirt migration path. Keep K8ator installed while runs, schedules, checks or application holds remain open."
     ],
     support: [
       "Supported resources and limits",
@@ -28,7 +28,7 @@
         "Separate procedures • Open the source claim for a Kubernetes-only SMB pair or local volumes pinned to different nodes. Both require administrator preparation.",
         "Applications • Coordinate shutdown with the owners of scheduled jobs, clients outside the cluster and services that can restart the app. Check which storage future copies of the app will use."
       ].join('\n'),
-      "K8ator uses Kubernetes APIs and Pods. It cannot manage storage servers, repair nodes, block outside clients or edit Git repositories. KubeVirt virtual machines are untested with K8ator. The dashboard cannot migrate arbitrary network paths."
+      "K8ator uses Kubernetes APIs, Pods and compatible storage drivers within one cluster. It needs no vendor administration credentials. It cannot manage storage servers, repair nodes, block outside clients or edit Git repositories. This build has no verified KubeVirt migration path. The dashboard cannot migrate arbitrary network paths."
     ],
     terms: [
       "Storage terms in plain language",
@@ -123,12 +123,15 @@
       "Helm settings and installation checks",
       "Helm installs a package called a chart. Use one controller in a dedicated namespace. The default gives it broad migration permissions for current and future app namespaces. Restrict console access to trusted cluster administrators.",
       [
-        "Fresh Quickstart installation • helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.1 -n k8ator-system --create-namespace",
+        "Registry installation • For a fresh installation, check kubectl config current-context and helm list -A. Stop if another controller manages these apps. Choose the registry or the matching local archive once. helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.2 -n k8ator-system --create-namespace",
+        "Local chart alternative • Verify the matching release files. On the administrator workstation set REVIEWED_CHART=./k8ator-0.2.1-beta.2.tgz and check helm show chart \"$REVIEWED_CHART\". If the cluster is correct, no installation overlaps and broad access is approved, run helm install k8ator \"${REVIEWED_CHART:?select the verified archive}\" -n k8ator-system --create-namespace",
         "Connect locally • kubectl -n k8ator-system port-forward --address 127.0.0.1 deploy/k8ator-controller 18082:8080",
         "Open the dashboard • On that trusted workstation open http://127.0.0.1:18082/. Run kubectl get pvc -A to find the actual NAMESPACE for your claim. Quickstart includes eligible app namespaces automatically. Choose Refresh to see new claims.",
-        "Scope • For restricted access, list only existing trusted app namespaces in watchNamespaces. Keep the controller namespace separate. To list claims without allowing migrations, use --set quickstart=false and an empty watchNamespaces list. Never install a second controller for the same apps.",
+        "Scope • For restricted access, list only existing trusted app namespaces in watchNamespaces. Keep the controller namespace separate. The list limits workload operations. Both migration modes still allow the controller to get, update and patch PVs and to get and create ClusterRoles and ClusterRoleBindings across the cluster. Run changes stay limited to named PVs. To list claims without allowing migrations, use --set quickstart=false and an empty watchNamespaces list. Never install a second controller for the same apps.",
+        "Retiring an app namespace • Keep every listed namespace present. Resolve work and schedules first. Remove the name and related policies in a reviewed upgrade before retiring the namespace. An empty list can enable cluster-wide Quickstart. If a name has already disappeared, other work can pause. An inventory error can occur even if the controller responds. Compare the whole list with active namespace identities before assuming no work is running. Preserve the Job UID and journal. Ask for recovery review before changing a live installation. Do not recreate the namespace or start another copy.",
         "Access • Run kubectl auth whoami on the right cluster. For a User entry under operators, use the exact Username. The chart lets that user open the dashboard for every watched namespace. Review consoleUsers for optional login and workloadPolicies for app control.",
-        "Advanced settings • Use explicit watchNamespaces for private handoffs, SMB coordination, cloneDrivers and parallelDrivers, sharedFilesystems, elevated workers, workload policies or bulkVolumeInventory. Check placement, file permissions and storage compatibility before starting.",
+        "Controller access • Quickstart grants the controller permission to list all PVs, including unrelated storage. Protected namespaces are read-only in the app. Kubernetes permissions alone do not enforce that boundary. Use the private port forward only on a trusted machine.",
+        "Advanced settings • Use explicit watchNamespaces for private handoffs, SMB coordination, cloneDrivers and parallelDrivers, sharedFilesystems, namespace-wide worker exceptions, workload policies or bulkVolumeInventory. Open Worker access and security labels to check Pod admission separately from controller permissions. Check placement, file permissions and storage compatibility before starting.",
         "Capacity • parallelDrivers approves drivers for concurrent copies. parallelCopies limits one plan. copyBudget shares capacity across plans. bulkVolumeInventory allows wider volume listings. Review worker permissions, image access and any SMB coordinator before a disposable trial."
       ].join('\n'),
       "Before an upgrade, finish or safely stop older work, preserve the original release and journals, and review rendered permissions. Keep one scheduler version active. Never discard a schedule or change a running plan’s images to force a retry."
@@ -145,10 +148,18 @@
     ],
     workerAccess: [
       "Worker access and security labels",
-      "Workers need permission to access the mounted data. An administrator should approve the narrowest access that preserves the required file attributes or disk contents.",
+      "In migration mode, Helm gives the controller permission to request Pods. Admission is the cluster’s decision to let a specific Pod run in the app namespace. Even an accepted Pod must still reach the volume and access its data.",
       [
-        "File owners • Review fileOwnerNamespaces for mixed ownership and fileWorkerServiceAccount for a dedicated file worker. Owner preservation can require user 0 and limited file capabilities. Restrict Pod creation in those namespaces.",
-        "Probes and devices • probeWorkerServiceAccount selects an account for non-root probes and raw workers. Only consider rawDeviceOwnerNamespaces for a root-only device in an approved namespace. It allows user 0 on a dedicated tokenless account.",
+        "Quickstart • Beta 2 adds per-run approvals. Bind the destination first. Check the namespace, run ID and both PVC and PV identities. A changed object needs a new review. Approving a claim does not approve extra access. Leave owner access off if ordinary permissions suffice. If the worker cannot inspect lost+found or preserve file owners, review the proposed access, check Allow owner access and use a new run. The copy Pod runs as user 0. It can read private files and change the destination. It mounts the source read-only. A recovery folder must be empty. If it contains data, stop and investigate. Never empty it just to proceed.",
+        "Shared files • Approve owner access and select a writable disk class for temporary transfer records and confirm the permission model and exclusion of other clients. For a mixed pair, bind both claims. Confirm the filesystem type on each PV matches that mount. Each shared POSIX endpoint must use the approved kernel type. Both ends must support Linux access lists. Stop if either mount requires a label change.",
+        "Before approving • Selecting a pair requests checks. For shared POSIX storage, both volume roots must have exactly the same user.* names and values. An empty value differs from a missing key. If the pair includes NFS and either volume has user.* attributes anywhere, check every NFS mount for the negotiated vers=4.2 and require exact readback. Stop on a mismatch. Keep the attributes intact.",
+        "Raw disks • For a direct one-pass job, use only a verified device group number that grants read access to the source and write access to the destination. Use Device group number (GID) from 1 to 2147483647. Never guess. Stop if the group differs or a device policy already applies. A scheduled raw job cannot use this grant.",
+        "Large file plans • In Quickstart, at 16 or more filesystem pairs you can allow the coordinator and restore account to list all PVs, including storage outside the migration namespace. Leave unchecked to read named PVs. Copy Pods receive no API token. The controller gets list access when Quickstart is installed. With explicit scope, bulkVolumeInventory=true grants list access at installation and enables it for eligible groups without this checkbox. A run grant lasts until its binding is removed. Anyone using that account shares the grant. A finished Job alone does not revoke access.",
+        "Dedicated accounts • Use explicit watchNamespaces. Your site creates and authorizes separate file and probe accounts in each namespace that uses them. Helm selects their names. Neither worker gets an API token. A per-run approval cannot override Pod policy.",
+        "File owners • With fileOwnerNamespaces, fileWorkerServiceAccount selects the owner-preserving workers. Both containers run as user 0. The independent reader gets only DAC_OVERRIDE on read-only data. The copy container also gets CHOWN, FOWNER and FSETID to restore ownership and file modes. The optional state-access initializer uses user 0 with CHOWN, DAC_OVERRIDE and FOWNER on scratch storage only. Restrict who can create Pods using these accounts.",
+        "Probes and devices • probeWorkerServiceAccount selects non-root probes, placement and ordinary raw workers. A raw probe normally reads one device as UID 65532 with all capabilities dropped, RuntimeDefault seccomp and no fsGroup. For root-only devices, rawDeviceOwnerNamespaces explicitly selects UID 0 and the separate tokenless k8ator-device-owner account. It adds no capabilities.",
+        "SMB shares • Keep driver mount privileges, share credentials and the non-root coordinator’s smbCoordinator.serviceAccount API rights separate from these workers.",
+        "Find the first failure • A dry run can report Cluster admission refused without creating a Pod. Check the request error and Job events for missing API rights or a rule about accounts, user IDs or capabilities. FailedMount points to the node or driver. Permission denied while opening a file or device points to data access. Check the actual user, groups and storage permissions.",
         "SELinux • verifySELinuxLabels checks uniform labels for supported ext4 or XFS copies. Review application fsGroup handling and OnRootMismatch to avoid changing permissions on restart. This profile rejects links and shared file copies."
       ].join('\n'),
       "Check worker admission, including security policy and injected settings. Do not bypass protections with a privileged Pod or a broad role. K8ator leaves CSI attachment, device repair and host operations to the platform."
@@ -187,7 +198,7 @@
       "Select claims for a migration",
       "A checkmark adds this claim to your plan. Opening its name just shows details.",
       "Filter to the app namespace first. Select all includes eligible matching rows. Select workload includes the app’s eligible claims even outside the filters. Clear selection removes all checkmarks.",
-      "Selections survive filtering. Include every disk the app needs for a consistent restart. A plan accepts 1 to 200 claims. One coordinator records and verifies the group before switching. Keep each application together when splitting larger selections."
+      "Selections survive filtering. Include every disk the app needs for a consistent restart. The supported maximum is 200 source claims per plan, including hidden rows. Never submit a larger plan, even if an offline tool can generate the file. One coordinator records and verifies the group before switching. Keep each application together when splitting larger selections."
     ],
     owners: [
       "Workloads and consumers",
@@ -272,7 +283,7 @@
       "Choose a destination",
       "The destination is where the data will be copied. The application keeps using its original claim name after a successful switch.",
       "StorageClass requests new storage or uses a matching staging claim. Existing PVC uses a dedicated claim already in this namespace. Available manual PV reserves a specific disk an administrator prepared.",
-      "Use empty, dedicated storage. Contents can be overwritten. A source cannot double as a destination. Each source needs a different target."
+      "Use empty, dedicated storage. Contents can be overwritten. A source cannot double as a destination. Each source needs a different target. Before an automatic one-pass filesystem stop, the standard worker checks the destination read-only. It must be able to inspect recovery files, create entries and preserve the root directory timestamp. If access fails, choose another volume. Never delete recovery files to pass this check."
     ],
     target: [
       "Target StorageClass",
@@ -347,10 +358,15 @@
       [
         "Choose pairs • Use matching RWO or RWX for two NFS shares. Pair an ext4 or XFS disk and NFS share only with RWO. Use one direction per plan. Choose whole, hard-mounted exports with AUTH_SYS, matching numeric owners, suitable root access and no hidden rules.",
         "Choose permissions • Use ordinary Unix modes only when there are no links or access lists. For links or Linux ACLs, select Preserve links and Linux POSIX access lists. For two NFSv4 shares with the same identity mapping, the native option preserves ordered rules and hard links. It rejects symbolic links and separate audit lists.",
-        "Other shared filesystems • Choose approved shared POSIX storage only for two independent, qualified kernel mounts with compatible Linux access lists. This profile checks links and root attributes.",
+        "Shared POSIX storage • Bind both claims before choosing a mixed pair. Select Use the shared POSIX filesystem checks for a qualified Linux kernel share paired with another such share, NFS or a mounted ext4 or XFS disk. Match ReadWriteOnce (RWO) at both ends for a disk and share. Two shares may also use matching ReadWriteMany (RWX). Keep one direction per plan.",
+        "Check each mount • Use whole, independent volumes with no nested mounts. Confirm both CSI filesystem types and the same numeric owners at both ends. The shared mount must expose Linux ACLs. K8ator checks links and access lists. Stop if labels need changing or either end depends on rules the other cannot preserve. Native NFSv4 rules require two compatible NFS shares.",
+        "Compare root directory attributes • The volume root is the top folder. Even an empty folder can have extra names and values called extended attributes. For every shared POSIX pair, both roots must have exactly the same user.* names and byte-for-byte values. An empty value differs from a missing key. Stop on any mismatch and leave the attributes intact.",
+        "Check the NFS version • Check for user.* attributes anywhere on either volume, including the root. If you find any and the pair includes NFS, every NFS mount in the pair must show the negotiated option vers=4.2 (NFSv4.2). Exact readback is also required. The destination must return the same bytes for each value. The version alone cannot make different roots match.",
+        "What selection means • Selecting a pair asks K8ator to check it. In a pre-release EKS test, two claims moved from CephFS to CephFS. Four mixed plans between CephFS and either NFSv4.1 or an ext4 disk stopped on the first copy. The apps stayed online and no claim switched. Rehearse with your own storage.",
+        "Review access • In Quickstart, allow owner access for this run and select a writable disk for temporary records. In explicit scope, check sharedFilesystems, fileOwnerNamespaces and stateStorageClass. A selectable pair still needs mount checks and a trial with your own storage.",
         "Confirm • Once storage is connected, confirm permissions and check who can still change the files. Stop those apps and clients before a one-pass copy or final sync. Verify data before restarting."
       ].join('\n'),
-      "Ask about file owner access and a temporary state storage class. Custom security labels, special files and temporary clones are unsupported here. Check NFSv4.2 support when application attributes must survive. K8ator cannot translate permission models or change server rules."
+      "Ask about file owner access and a temporary state storage class. Custom security labels, special files and temporary clones are unsupported here. K8ator cannot translate permission models or change server rules."
     ],
     method: [
       "Choose how long the app can be offline",
@@ -448,7 +464,7 @@
       "One copy slot lets one worker copy a source and destination pair. Automatic shares capacity across this controller’s plans. Copies for stopped applications take priority over background work.",
       [
         "Choose Automatic for normal use. To reduce load, choose Manual and enter a maximum within the displayed range. Choose 1 to take turns. The administrator can also set parallelCopies, approve independent drivers in parallelDrivers and cap shared usage with copyBudget, including business hours in UTC.",
-        "Check Transfer performance to compare the allocated slots and actual concurrency. Switching names has its own limit."
+        "Automatic may use recent copy completions from the same plan and storage path to estimate a starting pace for the final pass. The estimate reserves no slots and cannot override the administrator’s limit. Check Transfer performance to compare the allocated slots and actual concurrency. Switching names has its own limit."
       ].join('\n'),
       "A maximum is a ceiling. Placement, attachment limits, storage speed, quotas and Kubernetes response times can reduce it. Manual limits can prevent automatic mount overlap. More workers can slow the application and increase downtime."
     ],
@@ -470,7 +486,7 @@
     ],
     rawRecovery: [
       "Raw disk waits and interrupted writes",
-      "An unresponsive disk can still complete a write. Keep applications stopped. Preserve both disks, the Job, coordinator record, copy Pod and journal.",
+      "A successful write can be followed by a failed flush to storage. Check whether the Job still has an active worker or retry. An unresponsive disk can still complete a write. Do not switch, retry by hand or reuse the target until the storage owner confirms recovery, the previous client cannot write and an independent full read matches. No size or write count guarantees safety. Keep applications stopped. Preserve both disks, the Job, coordinator record, copy Pod and journal.",
       [
         "Waiting for disk I/O • The worker has reported no progress for four minutes. Check Pod events and CSI health. Allow the original worker to continue if storage recovers. A replacement coordinator in the same Job can resume watching that same disk-copy worker once after identity checks.",
         "Interrupted copy • After a qualifying device error and confirmed release of both disks, one authorized replacement can verify the full source and rewrite the entire target from the first sector. A mismatch or another error stops recovery.",
@@ -761,9 +777,10 @@
       "Missing heartbeats, a vanished Pod and a progress counter cannot establish that writing stopped. Never force a disconnect. Mount retry, partial copy recovery and worker replacement have separate conditions. Preserve all evidence if a check fails."
     ],
     cancel: [
-      "Cancel or resume an interrupted run",
+      "Cancel a waiting migration or recover an interrupted run",
       "Resume interrupted migration continues the saved plan. Check the original storage and every app, job or client that can change it first. An active Job may continue even when this page is closed.",
       [
+        "Waiting for cutover • Cancel migration leaves your app on its current storage and keeps the staged copy. This also cancels the scheduled switch. Wait for Cancelled before reusing storage. If the switch already started, cancellation is unavailable.",
         "Before a switch • If offered, Cancel and keep original claims checks the bindings, restores any replica counts K8ator changed and releases a paused manager. This can restart apps that change the data. Inspect partial copies and use fresh staging for a new run.",
         "During a switch • If any binding changed, keep the group stopped and inspect each member before resuming. Recheck all volumes independently after the switch.",
         "Schedules • Check due schedules can start eligible work throughout the namespace. Use it only when every due plan is ready."
@@ -844,7 +861,7 @@
     "title": "PVC and PV metadata preservation",
     "intro": [
       "Before moving the shop’s orders, check the claim and both volumes. The app asks for a PersistentVolumeClaim (PVC) by name. A PersistentVolume (PV) identifies the storage behind that claim. A label such as `team: shop` can select resources. An annotation such as `example.org/backup: daily` can guide another service.",
-      "At cutover K8ator 0.2.1-beta.1 creates a new PVC with the original name and a new UID. It merges eligible source PV labels and annotations into the existing destination PV. The staging PVC keeps its own metadata until it is removed. These rules concern Kubernetes objects. Verify file permissions, ownership and contents separately."
+      "At cutover K8ator creates a new PVC with the original name and a new UID. It merges eligible source PV labels and annotations into the existing destination PV. The staging PVC keeps its own metadata until it is removed. These rules concern Kubernetes objects. Verify file permissions, ownership and contents separately."
     ],
     "reviewTitle": "Review the keys before approval",
     "review": [
@@ -979,10 +996,10 @@
   };
   const workloadColumns = ["Workload / controller", "Stop or pause", "Restart or resume", "Default Quickstart", "Required Helm settings", "What was tested"];
   const workloadRows = [
-    ["Deployment", "Select the Deployment to scale it to zero. Check for another manager first.", "Choose restart to restore the saved replica count. Check the new Pods.", "Yes, for an eligible Deployment.", "None extra for scaling alone.", "0.2.0 live, scoped NFS. Selected stop and separate restart of two replicas."],
+    ["Deployment", "Select the Deployment to scale it to zero. Check for another manager first.", "Choose restart to restore the saved replica count. Check the new Pods.", "Yes, for an eligible Deployment.", "None extra for scaling alone.", "0.2.0 live, scoped NFS. Two replicas restored. 0.2.1-beta.1 defaults, eight EKS cases and one Talos case recovered after Cancel. Earlier preview on EKS, 51 restored replica checks across 29 completed plans after selected stop and requested restart."],
     ["Standalone ReplicaSet", "Select the set if it has no owner and uses the source PVC.", "Choose restart to restore its saved replicas. Check the replacement Pods.", "Yes, if eligible.", "None extra.", "Earlier live test, Dec 14, 2026. Same set identity. A new Pod read 20,000 records."],
     ["ReplicaSet owned by a Deployment", "Select the parent Deployment. K8ator rejects a direct request for its child.", "Restart the Deployment. It manages its ReplicaSets.", "Parent only.", "None extra for the parent alone.", "0.2.1-beta.1 simulation rejected child selection. No independent restart."],
-    ["StatefulSet", "Use an approved set with both retention settings at `Retain`. Otherwise plan a safe external stop.", "After verification restore replicas. If the template changed, check the new set identity and each numbered PVC.", "No built-in approval for scaling or template changes.", "Explicit `watchNamespaces` and a named `workloadPolicies` entry.", "0.2.0 live, scoped NFS. Two replicas restored with the same template. Template replacement tested separately in an earlier build."],
+    ["StatefulSet", "Use an approved set with both retention settings at `Retain`. Otherwise plan a safe external stop.", "After verification restore replicas. If the template changed, check the new set identity and each numbered PVC.", "No built-in approval for scaling or template changes.", "Explicit `watchNamespaces` and a named `workloadPolicies` entry.", "0.2.0 live, scoped NFS. Same template, two replicas restored. Earlier preview on EKS, scoped ext4. Two one-pass moves replaced the set and restored two replicas each. Quickstart refused an unapproved change. A two-stage attempt stopped before shutdown on the earlier build. Later pre-release EKS test, explicit policies. Two-stage RBD to NFS and NFS to RBD passed. One-pass EBS gp3 to RBD and RBD to gp3 passed with label verification."],
     ["Standalone Pod", "If offered, select graceful eviction of the exact Pod. Respect disruption limits. Save its manifest first.", "Recreate the Pod yourself. No controller replaces it.", "Eviction only, if eligible.", "None extra.", "0.2.1-beta.1 simulated eviction and identity checks. No confirmed live eviction."],
     ["DaemonSet", "A Pod template that uses the PVC blocks the move even with no Pods. Resolve that reference outside K8ator.", "Restore the reviewed configuration yourself. Check each node.", "No.", "No setting enables it.", "0.2.1-beta.1 code check only. No live automation."],
     ["Job", "Wait for completion or failure and cleanup of its Pods. An unfinished Job still blocks the move.", "Decide whether another run is safe. Check for duplicate work.", "No.", "No setting enables it.", "0.2.1-beta.1 simulated active, unfinished and finished Jobs. No live automation."],
@@ -994,16 +1011,16 @@
     ["Compatible custom operator", "Select the approved app to pause its named manager via `spec.paused`. Stop the app separately.", "Request resume. Check that the operator observed the updated configuration.", "No. Scoped only.", "Named policy and `manager` with kind, name, group, version, plural and `classPath`.", "Earlier live test, Dec 12, 2026. One test operator paused, changed class and resumed after a permissions retry."]
   ];
   const workloadGuide = [
-    "For a managed filesystem migration in K8ator 0.2.1-beta.1, start with the Pod that uses the PVC. Follow its owner to the app you need to stop. A controller can replace a Pod you delete. A GitOps service can undo your changes by reapplying settings from Git.",
+    "For a managed filesystem migration, start with the Pod that uses the PVC. Follow its owner to the app you need to stop. A controller can replace a Pod you delete. A GitOps service can undo your changes by reapplying settings from Git.",
     "In Applications and GitOps, choose which apps K8ator should stop and which you will stop yourself. Scaling to zero stops all replicas of that app. Pausing a manager is a separate choice and leaves existing Pods running. Stop all apps, Jobs and clients you manage yourself before a one-pass copy or before the final sync of a two-stage copy.",
     "Wait for the Pods to finish and for Kubernetes and the storage driver to release their mounts. A replica count of zero alone proves neither. If a Pod still references the claim or a disk stays attached where it must detach, investigate before proceeding. Never force a detach to get past a check.",
     "After the switch, run Verify data. Only after it passes, choose Restart workloads or Resume reconciliation when offered. Either can start changes immediately. K8ator does not reopen the app unattended. Restore anything you stopped yourself and check a recent record in the app.",
-    "The three initial 0.2.1-beta.1 migration checks used manual shutdown and independent Pods to read the data. They did not test K8ator stopping or restarting apps. Simulations below use test objects. Earlier live runs used different builds."
+    "The three initial 0.2.1-beta.1 checks used manual shutdown and independent reader Pods. Later tests with that release restored Deployments after Cancel on a failed copy. An earlier preview also exercised a separate restart after a successful switch. A later pre-release build completed four scoped StatefulSet moves on EKS. Those tests used explicit policies and preceded the Beta 2 packages. Simulations use test objects. Results apply only to the build and setup shown."
   ];
   const workloadNotes = [
     "Use an explicit `watchNamespaces` list for `workloadPolicies`. Name the exact namespace, kind and name of one Deployment or StatefulSet. For manager control, use one approved app and its claims per run. The manager must be in the same namespace with no parent managing it.",
     "Set `manager.classPath` relative to `spec`. For example, `values.persistence.storageClass` selects `spec.values.persistence.storageClass` in a HelmRelease. `storage.className` selects `spec.storage.className` in a compatible custom resource. Check the real field first. K8ator can update one existing class field in Kubernetes. It cannot change Git.",
-    "For a StatefulSet, check `spec.persistentVolumeClaimRetentionPolicy`. Both `whenScaled` and `whenDeleted` must effectively be `Retain`. This is separate from a PV’s reclaim policy. A class change can recreate a stopped, top-level set. A nested set needs its owning operator. Include every existing numbered claim for each changed template, even for scaled-down replicas, with one destination class per template.",
+    "For a StatefulSet, check `spec.persistentVolumeClaimRetentionPolicy`. Both `whenScaled` and `whenDeleted` must effectively be `Retain`. This is separate from a PV’s reclaim policy. A class change can recreate a stopped, top-level set. A nested set needs its owning operator. Include every existing numbered claim for each changed template, even for scaled-down replicas, with one destination class per template. The two scoped ext4 tests used `fileOwnerNamespaces`, a tokenless `fileWorkerServiceAccount`, a writable `stateStorageClass` and `verifySELinuxLabels: true` alongside the named workload policy. Both retained the Pod template. The security label check cannot change labels. If staging is mistaken for a numbered claim, stop and preserve both claims. An earlier preview mistook a staging name ending in -0-new for a numbered claim. This build checks for a decimal ordinal at the end of the whole name. An explicit claim reference still counts. Keep retained ordinals in scope and never include staging as a source. The four scoped retests each moved two claims. One started at replica 7 and included replica 8. All eight replacement Pods read their own data after verification and a requested restart. All eight retained originals passed independent reads.",
     "If a manager or a scheduled task can undo a stop, resolve that conflict with its owner. A manual pause alone may still fail the ownership check. Keep the tracking metadata intact. After resuming, confirm that the live configuration agrees with the intended state.",
     "The scoped 0.2.0 NFS runs covered KubeKey with Kubernetes 1.37.4, OpenShift 4.22.26, Talos 1.14.8 and EKS with Kubernetes 1.35.11. The Deployment and StatefulSet kept their identities and templates. These results do not qualify other controllers or a new release."
   ];
@@ -1024,7 +1041,7 @@
       ["`image`", "Mapping of repository, version and pull settings below.", "Configures the core and SMB worker images. Each nested override changes only that setting.", "Packaged settings below."],
       ["`image.repository`", "Image repository string without tag or digest.", "Selects the controller and general workers.", "`ghcr.io/wagz123/k8ator`"],
       ["`image.smbRepository`", "Image repository string without tag or digest.", "Selects the SMB worker image separately.", "`ghcr.io/wagz123/k8ator-smb`"],
-      ["`image.tag`", "Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens.", "Selects the tag for both repositories unless that image has a digest.", "`\"\"` resolves to chart appVersion `0.2.1-beta.1`."],
+      ["`image.tag`", "Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens.", "Selects the tag for both repositories unless that image has a digest.", "`\"\"` resolves to chart appVersion `0.2.1-beta.2`."],
       ["`image.digest`", "Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits.", "Pins the core image and overrides its tag.", "`\"\"`. Use the effective tag."],
       ["`image.smbDigest`", "Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits.", "Pins the SMB worker independently. Use its own digest.", "`\"\"`. Use the effective tag."],
       ["`image.pullPolicy`", "`Always`, `IfNotPresent` or `Never`.", "Controls registry lookup and cache use for the controller, coordinator and workers. With `Never`, preload each image on every eligible node.", "`IfNotPresent`"],
@@ -1039,7 +1056,7 @@
       ["`sharedFilesystems`", "List of kernel filesystem names with 1–32 lowercase letters, digits, underscores or hyphens. See exclusions below.", "Approves additional shared POSIX paths. Use kernel mount types, not class or driver names.", "`[]`. No additional types."],
       ["`stateStorageClass`", "StorageClass name string or `\"\"`. Require filesystem support and immediate binding for SMB ledgers.", "Selects run-state or resume-ledger storage. Configure it for classless destinations and Unix network moves.", "`\"\"`. Ordinary groups use the first filesystem target class or classless state. SMB ledger provisioning uses the cluster default if available."],
       ["`filesystemStartupRecovery`", "`auto`, `true` or `false`.", "Controls POSIX startup write permits. Auto tests admission, true requires the permit and false disables this mechanism.", "`auto`"],
-      ["`bulkVolumeInventory`", "Boolean `true` or `false`.", "Grants cluster-wide PV listing for fresh inventory on groups of at least 16 pairs. Writes remain name-scoped.", "`false`"],
+      ["`bulkVolumeInventory`", "Boolean `true` or `false`.", "With explicit scope this enables PV listing for groups of 16 or more pairs. Quickstart grants the controller list access at install. For a Quickstart run, listing also needs separate approval. Run writes stay limited to named PVs.", "`false`"],
       ["`copyNode`", "Kubernetes Node name string or `\"\"`.", "Places eligible workers on a common node. Verify topology and capacity. Fixed placement can restrict recovery.", "`\"\"`. No chart-selected node."],
       ["`parallelCopies`", "`auto` or integer 1–200 pairs. Fixed values above 1 require `copyNode`.", "Limits active pairs in one plan. Use 1 to serialize. Dashboard and placement limits can lower the actual count.", "`auto`. Computed from placement, capacity and pressure."]
     ], notes:[
@@ -1089,7 +1106,7 @@
       ["`privateHandoffs`", "Boolean `true` or `false`.", "Creates the handoff queue ConfigMap and scoped Role and RoleBinding. A queue alone cannot move a share.", "`false`"],
       ["`smbCoordinator`", "Mapping of the fields below.", "Configures the optional coordinator, separate from the SMB worker.", "Packaged settings below, disabled."],
       ["`smbCoordinator.enabled`", "Boolean `true` or `false`. Requires `privateHandoffs: true` when enabled.", "Deploys one Linux AMD64 coordinator replica.", "`false`"],
-      ["`smbCoordinator.image`", "Nonempty image reference string with approved tag or digest.", "Chooses the coordinator independently of `image.tag` and worker digests.", "`ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1`"],
+      ["`smbCoordinator.image`", "Nonempty image reference string with approved tag or digest.", "Chooses the coordinator independently of `image.tag` and worker digests.", "`ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.2`"],
       ["`smbCoordinator.serviceAccount`", "Existing dedicated ServiceAccount name in the release namespace. Exclude `default` and `k8ator-controller`.", "Supplies the separately authorized coordinator identity.", "`\"\"`. Required when enabled."],
       ["`smbCoordinator.siteSecret`", "Name of an existing immutable Secret in the release namespace.", "Supplies the `site.json` policy. Enter only the resource name.", "`\"\"`. Required when enabled."],
       ["`smbCoordinator.stateClaim`", "Name of an existing dedicated writable PVC in the release namespace.", "Persists private state. The non-root coordinator must create and reopen a mode `0700` directory.", "`\"\"`. Required when enabled."]
@@ -1103,7 +1120,7 @@
       ["`operators`", "List of `kind` and `name` objects, using Kubernetes `User` or `Group` principals.", "Grants console discovery and port forwarding. The example grants one named user access.", "`[]`. Arrange access separately."],
       ["`image.repository`", "Repository string without a tag or digest.", "Selects the controller and core worker repository.", "`ghcr.io/wagz123/k8ator`"],
       ["`image.smbRepository`", "Repository string without a tag or digest.", "Selects the separate SMB worker repository.", "`ghcr.io/wagz123/k8ator-smb`"],
-      ["`image.tag`", "Quoted registry tag such as `\"0.2.1-beta.1\"`.", "Selects the core and SMB worker version unless the corresponding digest is supplied.", "`\"\"` resolves to `0.2.1-beta.1` for this chart."],
+      ["`image.tag`", "Quoted registry tag such as `\"0.2.1-beta.2\"`.", "Selects the core and SMB worker version unless the corresponding digest is supplied.", "`\"\"` resolves to `0.2.1-beta.2` for this chart."],
       ["`image.pullPolicy`", "`Always`, `IfNotPresent` or `Never`.", "Controls image retrieval. With `Never` the image must already be on the node.", "`IfNotPresent`"],
       ["`image.pullSecrets`", "List of distinct registry Secret names.", "Adds references in each applicable Pod's own namespace.", "`[]`"],
       ["`parallelCopies`", "`auto` or integer 1–200. Values above 1 need `copyNode`.", "Sets a per-plan copy ceiling.", "`auto`"],
@@ -1118,7 +1135,7 @@
       ["`--timeout`", "Duration such as `5m` or `300s`.", "Bounds Helm's waits for Kubernetes operations. It does not set a migration deadline.", "`5m0s`"]
     ]},
     {group:"Helm installation", name:"Fixed Pod resources", topics:["helm", "controller", "capacity"],
-      intro:"The following fields describe the rendered Deployments in chart 0.2.1-beta.1. The chart provides no values override for them. Check the admitted Pods for any namespace policy changes. Allow additional space for temporary workers and state claims.", rows:[
+      intro:"The following fields describe the rendered Deployments. The chart provides no values override for them. Check the admitted Pods for any namespace policy changes. Allow additional space for temporary workers and state claims.", rows:[
       ["`spec.replicas`", "Fixed integer count for each enabled Deployment.", "Runs one controller and, when enabled, one separate SMB coordinator.", "`1` per enabled component."],
       ["`nodeSelector`", "Required node label matches set by each template.", "Restricts placement. Verify your image supports the node architecture.", "Linux for the controller. Linux AMD64 for the optional coordinator."],
       ["`resources.requests.cpu`", "Fixed Kubernetes CPU quantity in the controller container. `1000m` equals one CPU.", "Reserves scheduling capacity for the controller.", "`50m` for the controller. No coordinator CPU request in the chart."],
@@ -1166,6 +1183,13 @@
       ["Run ID", "For portable IDs use 1–40 lowercase letters, digits or hyphens, beginning and ending with a letter or digit.", "Identifies this operation. Preserve the same ID for status, evidence and recovery.", "Managed review generates `move-` plus a time-based suffix. Enter an ID in workflows that require one explicitly."],
       ["Concurrent copies", "Automatic or Manual on managed multi-claim plans.", "Shares capacity or caps this plan. Controller limits and placement still apply.", "Automatic."],
       ["Maximum copies for this plan", "Whole number from 1 through the smaller of the pair count and the controller plan maximum, up to 200.", "Caps simultaneous copy pairs. Switches have a separate limit.", "Required with Manual. Automatic computes the available concurrency."]
+    ]},
+    {group:"Dashboard", name:"Quickstart access for this run", topics:["workerAccess","unixNfs","block","startRun"],
+      intro:"After staging is bound, review these optional settings against the named run and current volumes. Only approve access in a trusted namespace. Security policy can still refuse the Pod.", rows:[
+      ["Allow owner access", "Unchecked or checked for the current plan.", "Allows limited user 0 access to preserve file ownership on the selected volumes. Requires a fresh review when identities change.", "Unchecked."],
+      ["Temporary records StorageClass", "Name of a writable filesystem class.", "Stores transfer records separately from shared file data.", "Required for a Quickstart shared copy."],
+      ["Device group number (GID)", "Integer 1 to 2147483647.", "Adds a verified group only to raw device workers for this direct run.", "No extra group."],
+      ["Allow this run to list PVs", "Unchecked or checked for a file group of at least 16 pairs.", "Permits cluster-wide PV reads by the run account. The list includes unrelated volumes. Mutation stays limited to the selected volumes.", "Unchecked."]
     ]},
     {group:"Dashboard", name:"Open an existing run", topics:["lookup", "history", "executor", "manage", "private"],
       intro:"Selecting Open run in history fills in the identity. For a manual lookup, use the saved values from the original submission.", rows:[
@@ -1217,9 +1241,9 @@
       ["Restored claim UID", "Observed `metadata.uid` of the restored PVC.", "Checks the actual restored binding before use.", "Required only for the third step."]
     ]},
     {group:"Storage", name:"Filesystem options and confirmations", topics:["links", "unixNfs", "profile"],
-      intro:"The available controls depend on the bound pair. Changing a binding or permissions profile can clear earlier confirmations.", rows:[
+      intro:"The available controls depend on the bound pair. Changing a binding or permissions profile can clear earlier confirmations. Selecting a pair requests checks. For shared POSIX, both roots must have identical `user.*` names and values. Empty and missing are different. If the pair includes NFS and either tree contains `user.*` attributes anywhere, every NFS mount must negotiate `vers=4.2` and the values must read back exactly.", rows:[
       ["Preserve links", "Checkbox for supported ext4 or XFS disks, or links and Linux POSIX ACLs for eligible NFS.", "Requests link-aware scanning and reproduction. Confirm that both ends can represent the required metadata.", "Off on an ordinary disk or Unix-mode NFS plan. The shared POSIX and native ACL paths enable link handling as part of their profile."],
-      ["Both sides are shares", "Checkbox for two eligible administrator-approved kernel mounts.", "Chooses the shared POSIX path for whole independent volumes with Linux ACLs.", "Unchecked."],
+      ["Use the shared POSIX filesystem checks", "Checkbox for a qualified kernel share paired with another such share, NFS, ext4 or XFS. Bind mixed pairs first.", "Checks whole independent volumes, links, owners and Linux access lists. Use matching RWO with a disk. Two shares also allow matching RWX.", "Unchecked."],
       ["Preserve native NFSv4 access lists", "Checkbox for two compatible NFS shares.", "Preserves ordered rules with matching identities. Requires hard-link support and excludes symbolic links and separate audit lists.", "Unchecked. No native ACL preservation."],
       ["Permissions confirmation", "Checkbox for the stated permissions, ownership, link and file restrictions on the bound pair.", "Confirms the data fits the selected profile. Read the text again after changing options.", "Unchecked. Required before a network copy."],
       ["Confirm exclusive access to the share", "Checkbox confirming that only the planned applications will write.", "Confirm that other apps and machines cannot write to the share. This checkbox records your check. It cannot block those clients.", "Unchecked. Required before a network copy."]
@@ -1754,7 +1778,7 @@
     reference.append(back);
     if (group==='Helm chart' || group==='Helm installation') {
       const note = document.createElement('p');
-      addCellText(note,'Defaults apply to the public 0.2.1-beta.1 chart. For other packages, check `helm show values` on your chart.');
+      addCellText(note,'Match the chart to the controller. Beta 2 includes per-run approvals in Quickstart. For release-specific defaults, check `helm show values` on your chart.');
       reference.append(note);
     }
     if (intro) {
@@ -1921,7 +1945,7 @@
     rowClass:'target', warmDest:'stage', parentQuiesce:'scale', profile:'profile'
   };
   const actions = {
-    refreshPortable:'portableSmb', refreshWarm:'refresh', finalizeWarm:'switch', readBack:'verify', restoreCutover:'restart',
+    refreshPortable:'portableSmb', refreshWarm:'refresh', cancelSeed:'cancel', finalizeWarm:'switch', readBack:'verify', restoreCutover:'restart',
     allStandalone:'evictions', planReturn:'returnPlan', backToEdit:'plan', clearFilter:'bulk', applyProfile:'profile', refreshHistory:'history',
     exportLive:'exportInventory', reloadInventory:'inventory', clearPicks:'pick',
     viewSelected:'plan', reviewTop:'plan', openDraft:'draft', saveDraft:'draft',
@@ -1951,7 +1975,7 @@
     'Private storage handoffs':'private', 'Find a migration':'lookup',
     'Private NFS, SMB or two-node run':'executor', 'Transfer performance':'performance',
     'Manage this run':'manage', 'Final sync and cutover':'reschedule', 'One-pass migration':'reschedule',
-    'Refresh staged data':'refresh', 'Switch claims':'switch', 'Verify the new volumes':'verify',
+    'Refresh staged data':'refresh', 'Cancel this migration':'cancel', 'Switch claims':'switch', 'Verify the new volumes':'verify',
     'Retry disk check and restart':'rawRecovery', 'Restart workloads':'restart', 'Resume reconciliation':'restart', 'Recovery and schedules':'cancel',
     'StorageClass mapping':'target', 'Migration workflow':'method', 'Copy strategy':'method',
     'Workload actions':'apps', 'PVC flip preview':'after', 'Preview run':'demo', Executions:'demo',

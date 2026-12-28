@@ -151,7 +151,10 @@ def wait_for_permit(*, report_wait=False):
         if report_wait and not reported and uid and not permit and elapsed >= 3:
             print(json.dumps({"waitingForPermit": uid}), flush=True)
             reported = True
-        time.sleep(delay)
+        # The Downward API volume is local. Short early checks do not
+        # contact the API server or change who can grant a write. Back
+        # off normally if projection is slow and retain the same deadline.
+        time.sleep(min(delay, .1) if elapsed < 5 and report_wait else delay)
 
 
 def refresh_permit(engine, member, pod, path, log):
@@ -161,13 +164,17 @@ def refresh_permit(engine, member, pod, path, log):
     annotations = meta.get("annotations") or {}
     spec = pod.get("spec") or {}
     workers = spec.get("containers") or []
-    if (not uid or not log or member.get("volumeMode") != "Block"
+    flag = {"Block": "--detect-missing", "Filesystem": "--await-mount"}.get(member.get("volumeMode"))
+    # Either tokenless worker can observe a stale projection. A reminder
+    # never grants access, and a filesystem Pod cannot carry device pins.
+    if (not uid or not log or not flag
+            or (flag == "--await-mount" and (TRANSFER in annotations or (member.get("copyPlacement") or {}).get("nvme")))
             or member.get("step") != "copying" or member.get("writePermit") != uid
             or meta.get("uid") != uid or not meta.get("resourceVersion") or meta.get("deletionTimestamp")
             or annotations.get(PERMIT) != uid or REFRESH in annotations
             or not member.get("helperToken") or annotations.get("k8ator.example/helper-token") != member["helperToken"]
             or (pod.get("status") or {}).get("phase") != "Running"
-            or len(workers) != 1 or "--detect-missing" not in workers[0].get("command", [])
+            or len(workers) != 1 or flag not in workers[0].get("command", [])
             or GATE_MOUNT not in workers[0].get("volumeMounts", [])
             or GATE_VOLUME not in spec.get("volumes", [])
             or log.rstrip().rsplit("\n", 1)[-1] != json.dumps({"waitingForPermit": uid})):

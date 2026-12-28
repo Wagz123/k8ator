@@ -228,7 +228,8 @@ class ControlLoad(unittest.TestCase):
         engine.now = clock.now
         engine.sleep = Mock(side_effect=clock.sleep)
         events = []
-        def trace(name, *, overlap):
+        def trace(name, *, overlap, prepared, combine_create):
+            self.assertFalse(prepared or combine_create)
             events.append(("begin", name, clock.now()))
             yield 2 if name == "a" else 0.25
             events.append(("done", name, clock.now()))

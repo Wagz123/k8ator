@@ -809,7 +809,12 @@ def _group_readback(payload, token, principal, allow, image, recovery_uid):
                     job["spec"]["template"]["spec"]["containers"][0]["command"].append("--native-nfs4-acl")
             if journal.get("linkAware") is True:
                 job["spec"]["template"]["spec"]["containers"][0]["command"].append("--link-aware")
-            configure_reader(namespace, job, startup=journal.get('filesystemStartupRecovery') is True)
+            from .run_access import reader_plan
+            try:
+                approved_plan = reader_plan(journal, image, read_verifier)
+            except (ValueError, KeyError, TypeError) as error:
+                raise FreshReadError("Unable to verify the saved volume approval for readback") from error
+            configure_reader(namespace, job, startup=journal.get('filesystemStartupRecovery') is True, plan=approved_plan)
             return job
 
         if payload.get("collect"):
@@ -980,8 +985,8 @@ def _group_readback(payload, token, principal, allow, image, recovery_uid):
 def _group_control(payload, token, now):
     from .group_cutover import journal_config_name
     namespace, run_id, action = payload.get("namespace"), payload.get("runId"), payload.get("action")
-    if action not in ("refresh", "finalize", "schedule", "unschedule"):
-        raise ScheduleError("Choose refresh, finalize, schedule or unschedule")
+    if action not in ("refresh", "finalize", "schedule", "unschedule", "cancel"):
+        raise ScheduleError("Choose refresh, finalize, schedule, unschedule or cancel")
     name = journal_config_name(namespace, run_id)
     current = _caller_kube("GET", f"/api/v1/namespaces/{quote(namespace)}/configmaps/{quote(name)}", None, token)
     if not isinstance(current, dict) or current.get("code"):
@@ -990,7 +995,23 @@ def _group_control(payload, token, now):
     if discovery.operation_uid(namespace) and not discovery.matches_operation(journal_codec.decode(data.get("journal", "{}"))):
         raise ScheduleError(discovery.CHANGED, status=409, code="conflict")
     data["control"] = controller.next_control(data, namespace, run_id, action, payload.get("notBefore"), now)
-    body = {"apiVersion": "v1", "kind": "ConfigMap", "metadata": {"name": name, "namespace": namespace, "resourceVersion": current["metadata"]["resourceVersion"], "labels": current["metadata"].get("labels") or {}}, "data": data}
+    if action == "cancel" and data["control"] == current["data"].get("control"):
+        return HTTPStatus.OK, {"updated": True, "action": action}
+    if action in ("finalize", "refresh", "schedule") and discovery.operation_uid(namespace):
+        from .run_access import control_plan
+        from .cutover_api import _ssar
+        journal = journal_codec.decode(data["journal"])
+        try:
+            plan = control_plan(journal, lambda path: _caller_kube("GET", path, None, token))
+            if plan.get("runVolumeInventory"):
+                _ssar(_caller_kube, token, "", "list", "", "persistentvolumes")
+        except ValueError as error:
+            raise ScheduleError(str(error), status=409, code="conflict") from error
+    # Revoking permission must not itself prevent an operator from cancelling
+    # or unscheduling a pending switch. Neither action grants new privileges.
+    # The UID and resourceVersion race the coordinator and every other
+    # control request. Preserve all journal identity annotations on PUT.
+    body = dict(current, data=data)
     saved = _caller_kube("PUT", f"/api/v1/namespaces/{quote(namespace)}/configmaps/{quote(name)}", body, token)
     if (not isinstance(saved, dict) or saved.get("code")
             or saved.get("metadata", {}).get("uid") != current["metadata"]["uid"]
@@ -1032,7 +1053,12 @@ def _group_warm(payload, token, principal, allow, image, now):
             raise ScheduleError("A warm group requires a valid namespace")
         from . import unix_nfs
         try:
-            nfs_options = unix_nfs.dashboard_request(payload, namespace, members)
+            from . import run_access
+            approval = run_access.request(payload, run_access.FILES)
+            inventory_approved = run_access.inventory(payload)
+            if inventory_approved and not allow(principal, "", "list", "", "persistentvolumes"):
+                raise ScheduleError("Cluster volume inventory is not authorized.", status=403, code="forbidden")
+            nfs_options = unix_nfs.dashboard_request(payload, namespace, members, approval=approval)
             nfs_volumes = set()
         except ValueError as error:
             raise ScheduleError(str(error), code="unix-nfs") from error
@@ -1158,12 +1184,16 @@ def _group_warm(payload, token, principal, allow, image, now):
             point = group_snapshot.admission(payload["groupSnapshotClass"], sources, inventory["items"], point_get)
             if any((pv["spec"].get("csi") or {}).get("driver") != point["driver"] for pv in parallel_volumes[::2]):
                 raise ScheduleError("Choose a group snapshot class for the selected source driver")
+        if (approval or inventory_approved) and namespace_uid != discovery.operation_uid(namespace):
+            raise ScheduleError("Namespace changed during review.", status=409, code="plan-conflict")
         group = normalize_plan({
+            **({"runVolumeInventory": True} if inventory_approved else {}),
             "namespace": namespace, "runId": payload.get("runId"), "fidelity": "posix",
             "evictPods": chosen, "groupSnapshot": point,
             "quiesce": payload.get("quiesce"), "confirmOverwriteDestination": True, "allowSetRetain": True,
             "clusterUid": cluster_uid, "namespaceUid": namespace_uid,
             **nfs_options, **({"linkAware": True} if links else {}),
+            **({"fileOwners": True, "runFileAccess": True} if approval else {}),
             "warm": not stop_first, "cloneSeed": use_clone, **seed_options, "image": image, "scale": payload.get("scale") or [], "members": enriched,
         })
         if "notBefore" in payload:
@@ -1184,13 +1214,25 @@ def _group_warm(payload, token, principal, allow, image, now):
             group["copyLimit"] = int(configured)
         if os.getenv("K8ATOR_STATE_STORAGE_CLASS"):
             group["stateStorageClass"] = os.environ["K8ATOR_STATE_STORAGE_CLASS"]
+        # These decisions apply to one group, not to each PVC in the group.
+        # Evaluate every named PV and controller verb. Authorize the shared
+        # workload and Job last, immediately before the dry runs. Never cache
+        # results across requests or carry them into a retry.
         for member in group["members"]:
-            authorize_requested(principal, {**group, "sourcePv": member["sourcePv"], "destinationPv": member["destinationPv"], "scale": group["scale"], "namespace": group["namespace"]}, allow)
+            authorize_requested(principal, {**group, "sourcePv": member["sourcePv"],
+                                "destinationPv": member["destinationPv"]}, allow,
+                                shared=member is group["members"][-1])
+        if inventory_approved and not allow(principal, "", "list", "", "persistentvolumes"):
+            raise ScheduleError("Cannot authorize PV inventory for this run", status=403, code="forbidden")
         ownership.pick(group, _caller_kube, token, payload.get("pauseManager"))
         from .worker_policy import check_admission, pin_restart_groups
         try:
             pin_restart_groups(group, _caller_kube, token)
             rendered = render_bundle(group)
+            if inventory_approved:
+                from .cutover_api import _require_named_pv_rules
+                _require_named_pv_rules(rendered, [m[side + "Pv"] for m in group["members"]
+                                                   for side in ("source", "destination")], inventory=True)
             check_admission(rendered, _caller_kube, token)
         except ValueError as error:
             raise ScheduleError(str(error), status=409, code="worker-admission") from error

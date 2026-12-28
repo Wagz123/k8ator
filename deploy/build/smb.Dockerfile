@@ -5,7 +5,7 @@ USER 0
 ARG TARGETARCH
 COPY smb-linux-${TARGETARCH}.lock /requirements.lock
 ENV PYTHONPATH=/offline/pip.whl:/installed
-RUN --mount=type=bind,source=.,target=/offline,ro ["python","-m","pip","install","--target=/installed","--disable-pip-version-check","--no-cache-dir","--no-index","--require-hashes","--find-links=/offline/wheels","-r","/requirements.lock"]
+RUN --mount=type=bind,source=.,target=/offline,ro ["python","-m","pip","install","--no-compile","--target=/installed","--disable-pip-version-check","--no-cache-dir","--no-index","--require-hashes","--find-links=/offline/wheels","-r","/requirements.lock"]
 RUN --mount=type=bind,source=.,target=/offline,ro ["python","-m","pip","check"]
 
 FROM $BASE_IMAGE

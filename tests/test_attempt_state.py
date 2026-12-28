@@ -55,7 +55,7 @@ class AttemptStateTests(unittest.TestCase):
 
     def test_controller_retry_keeps_the_persisted_frozen_comparison_failure(self):
         api, engine = self._engine({"writeAttempted": True, "error": "Frozen metadata mismatch"})
-        engine.journal["phase"] = "copy-blocked"
+        engine.journal.update(phase="copy-blocked", writerPodUid="writer", generation=3)
         stored = json.dumps(engine.journal)
         engine.read_config = lambda: {"data": {"journal": stored}}
         engine._require_expected = lambda: None

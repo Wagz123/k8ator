@@ -3,6 +3,7 @@ from datetime import datetime, timezone
 from importlib import metadata
 import hashlib
 import json
+import os
 from pathlib import Path
 import platform
 import subprocess
@@ -65,10 +66,12 @@ for dist in sorted(metadata.distributions(), key=lambda d: d.metadata["Name"].lo
     notices = [str(dist.locate_file(p)) for p in (dist.files or ())
                if any(token in str(p).lower() for token in ("license", "copyright", "copying", "notice"))]
     add(dist.metadata["Name"], dist.version, "python", sorted(notices))
+epoch = os.environ.get("SOURCE_DATE_EPOCH")
+created = datetime.fromtimestamp(int(epoch), timezone.utc) if epoch else datetime.now(timezone.utc)
 document = {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT",
             "name": image, "documentNamespace": "https://github.com/Wagz123/k8ator/spdx/" + revision + "/" + image,
             "documentDescribes": [packages[0]["SPDXID"]], "creationInfo": {
                 "creators": ["Tool: k8ator-build"],
-                "created": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")},
+                "created": created.strftime("%Y-%m-%dT%H:%M:%SZ")},
             "packages": packages, "relationships": relationships}
 print(json.dumps(document, indent=2))

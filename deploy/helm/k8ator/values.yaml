@@ -37,7 +37,7 @@ operators: []
 smbCoordinator:
   enabled: false
   # Full reference for the optional Linux AMD64 coordinator.
-  image: ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1
+  image: ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.2
   serviceAccount: ""
   siteSecret: ""
   stateClaim: ""

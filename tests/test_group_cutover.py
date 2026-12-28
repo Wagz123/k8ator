@@ -112,7 +112,10 @@ class MemoryApi:
             self._provision(body)
         if body.get("kind") == "Pod":
             body.setdefault("status", {})["phase"] = "Succeeded"
-            self.logs[dest] = self.scripted_log or _receipt_from_pod(body)
+            if body["spec"]["containers"][0].get("command") == ["python", "-m", "k8ator.destination_access"]:
+                self.logs[dest] = json.dumps({"access": getattr(self, "destination_access", "ready")})
+            else:
+                self.logs[dest] = self.scripted_log or _receipt_from_pod(body)
         self.store[dest] = body
         return json.loads(json.dumps(body))
 

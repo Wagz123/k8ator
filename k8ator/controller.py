@@ -9,7 +9,7 @@ from threading import Lock, Thread
 from urllib.parse import parse_qs, quote
 
 from .group_cutover import RUN_LABEL, journal_config_name, plan_config_name
-from .progress import group_status, online_ready
+from .progress import can_cancel_seed, group_status, online_ready
 from .provision import PreparationError, check_quota, placement, bind_targets
 from .schedule import LABEL, ScheduleError, schedule_name
 
@@ -203,6 +203,16 @@ def next_control(data, namespace, run_id, action, not_before=None, now=None):
         journal = journal_codec.decode(data["journal"])
         previous = json.loads(data.get("control") or "{}")
         number = previous.get("n", 0)
+        if action == "cancel":
+            if (journal.get("namespace") != namespace or journal.get("runId") != run_id
+                    or type(number) is not int or number < 0 or number != journal.get("refreshNumber", 0)
+                    or journal.get("scheduleKind") != "final" or journal.get("finalRequested")):
+                raise ScheduleError("This run cannot be cancelled here.", status=409)
+            if previous.get("action") == "cancel":
+                return data["control"]  # Idempotent after a lost HTTP response.
+            if not can_cancel_seed(journal) or previous.get("action") not in (None, "refresh"):
+                raise ScheduleError("Cancellation requires a verified online copy still waiting for cutover.", status=409)
+            return json.dumps({"action": "cancel", "n": number})
         if action in ("schedule", "unschedule"):
             from .schedule import group_time
             kind = journal.get("scheduleKind")
@@ -263,6 +273,8 @@ def timed_status(journal, data, get=None):
                 report.update(scheduledFor=when, window=start_window(when, time.time()))
             if control.get("n", 0) != journal.get("refreshNumber", 0):
                 report.pop("canFinalize", None)
+    if report.get("canFinalize") and can_cancel_seed(journal):
+        report["canCancelSeed"] = True
     return report
 
 

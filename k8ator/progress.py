@@ -74,12 +74,12 @@ def _claim_progress(journal, complete, aborted, phase_name):
     return rows, in_flight, all_written_members, all_copied
 
 
-def can_cancel_originals(journal):
+def can_cancel_originals(journal, *, waiting=False):
     """Only consider an explicit cancellation before any binding work began."""
     owner = journal.get("ownership") or {}
     members = journal.get("members") or {}
     phase = journal.get("phase")
-    stopped = phase in {"copy-blocked", "aborting", "aborted"} or (
+    stopped = waiting or phase in {"copy-blocked", "aborting", "aborted"} or (
         journal.get("executionStopped") is True and not journal.get("destinationWritten")
     )
     unmanaged = (not owner and journal.get("fidelity") == "posix"
@@ -99,6 +99,19 @@ def online_ready(journal):
             and not journal.get("finalRequested")
             and all(seed.get("pass") == journal.get("passGeneration") and seed.get("deleted") is True
                     for seed in seeds.values()))
+
+
+def can_cancel_seed(journal):
+    """A completed online pass has no outstanding writes or handoff intent."""
+    return bool(online_ready(journal) and journal.get("scheduleKind") == "final"
+                and journal.get("stagePass") in ("initial", "warm")
+                and not journal.get("scale") and not journal.get("podShutdown")
+                and not journal.get("reopenAuthorized") and not journal.get("cancelled")
+                and journal.get("fidelity") == "posix"
+                and can_cancel_originals(journal, waiting=True)
+                and all(m.get("step") == "copied" and m.get("written") is True
+                        and m.get("digest") and not m.get("intent") and not m.get("finalPass")
+                        for m in journal["members"].values()))
 
 
 def group_status(journal):
@@ -221,6 +234,8 @@ def group_status(journal):
     if preflight_stopped:
         result["preflightStopped"] = True
         result["operation"] = "Check before stopping apps"
+        if journal.get("destinationProblem"):
+            result["reason"] = journal["destinationProblem"]
     if setup_stopped:
         result["managerSetupStopped"] = True
     metrics = display(journal)
@@ -243,7 +258,8 @@ def group_status(journal):
     if journal.get("onlineSeeds"):
         result["snapshotDeletes"] = len(journal.get("snapshotCleanup",{}))
         result["temporaryClones"] = sum(1 for seed in journal["onlineSeeds"].values() if not seed.get("deleted"))
-    if journal.get("unixNfs") in ("source", "destination", "both", "shared"):
+    from .unix_nfs import DIRECTIONS
+    if journal.get("unixNfs") in DIRECTIONS:
         result["unixNfs"] = journal["unixNfs"]
     if journal.get("linkAware"):
         result["linkAware"] = True

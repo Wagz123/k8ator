@@ -9,7 +9,7 @@ from . import posix_tree as trees
 from .fresh_read import DIGEST_FORMAT
 from .private_state import publish_json
 
-from . import file_replay, tree_index
+from . import file_replay, tree_index, unix_nfs
 
 # The per-worker scratch quota bounds storage. Tests may inject a smaller explicit limit.
 LIMITS = None
@@ -102,7 +102,8 @@ def copy(args, identity):
     problems = group.mount_identity_problems(source, dest, mountinfo)
     if problems:
         raise ValueError("; ".join(problems))
-    with group.StageLease(state, recovery=bool(getattr(args, "recover_files", False))):
+    with group.StageLease(state, recovery=bool(getattr(args, "recover_files", False)),
+                          existing=getattr(args, "prepared_lease", None)):
         return _locked(args, identity, source, dest, state, mountinfo)
 
 
@@ -151,7 +152,7 @@ def _locked(args, identity, source, dest, state, mountinfo):
             raise ValueError("Link preservation must be enabled for this tree")
         # A provisioner can own root attributes. Never replace these with
         # another subvolume's policy or silently discard a differing value.
-        if (getattr(args, "unix_nfs", None) == "shared"
+        if (getattr(args, "unix_nfs", None) in unix_nfs.SHARED_PAIRS
                 and tree[Path(".")]["user"] != existing[Path(".")]["user"]):
             raise ValueError("Shared volume root attributes differ")
         first, source_hashes = _proof(src, tree, keep=prior is not None and not recovering)

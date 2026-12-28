@@ -585,6 +585,7 @@ function setInventoryScope(snapshot){
  const changed=ns=>previous.get(ns)!==namespaceUids.get(ns);
  if(discoveryMode!==snapshot.mode||watched.join()!==snapshot.allowed.join()||watched.some(changed)){
   // Discard actions and pending history responses from the previous scope.
+  accessConsent={};
   refreshSequence++;
   historyLoaded=false;activity=[];handoffs=[];
   runSignature=activityWarning=privateWarning='';
@@ -765,7 +766,7 @@ let groupNotice = '', runNotice = '', submitting = false;
 // Invalidate both the displayed proof and any pending request. Otherwise a slow response
 // could attach a valid review to a different set of destinations.
 function invalidatePlan(storageChanged=false){
-  nfsConsent={};
+  nfsConsent={};accessConsent={};
   if(storageChanged){nativeNfs4Acl=false;sharedPosix=false;}
   planResult=null;
   planProblem=planNotice=cutoverProblem=runNotice='';
@@ -1016,13 +1017,44 @@ function groupRestrictions(rows){
   if(other)return other.name+' uses '+other.volumeSource.fsType+'. Disk copies need ext4 or XFS. Use the shared file option for compatible shares.';
   return '';
 }
-const sharedMountName='approved shared POSIX storage';
 let nfsConsent={},nativeNfs4Acl=false,sharedPosix=false;
+// Gate mixed copies on bound endpoint types, never on a driver or class name.
+// Each plan has one direction and, for a one-run approval, one kernel type.
+const sharedDirections={
+ shared:'Between two shared POSIX filesystems',
+ 'shared-nfs':'From shared POSIX storage to NFS',
+ 'nfs-shared':'From NFS to shared POSIX storage',
+ 'shared-disk':'From shared POSIX storage to an ext4 or XFS disk',
+ 'disk-shared':'From an ext4 or XFS disk to shared POSIX storage'
+};
+const twoExports=side=>['both','shared','shared-nfs','nfs-shared'].includes(side);
 function sharedCandidates(rows,mapping){
- if(!managed||!rows.length||mapping.length!==rows.length||(rows.length===1&&destKind==='persistentVolume'))return false;
- const capable=v=>v?.volumeSource?.type==='csi'&&!v.volumeSource.manual&&v.dynamicCSI!==false&&['RWO','RWX'].includes(v.access)&&
-      v.mode==='Filesystem'&&v.volumeSource.sharedPosix===true;
- return mapping.every(({claim,target})=>capable(claim)&&(!target||capable(target)));
+ if(!managed||!rows.length||mapping.length!==rows.length||(rows.length===1&&destKind==='persistentVolume'))return null;
+ const role=v=>{
+   const vol=v?.volumeSource;
+   if(vol?.type!=='csi'||vol.manual||v.dynamicCSI===false||!['RWO','RWX'].includes(v.access)||v.mode!=='Filesystem')return '';
+   const fs=vol.fsType||'';
+   if(['ext4','xfs'].includes(fs))return 'disk';
+   if(['nfs','nfs4'].includes(fs))return 'nfs';
+   if(vol.sharedPosix===true||discoveryMode==='quickstart'&&/^[a-z0-9_-]{1,32}$/.test(fs)&&
+      !/^(smb3?|cifs|fuse|overlay|tmpfs)$/.test(fs))return 'shared';
+   return '';
+ };
+ let side='',kernel='';
+ for(const {claim,target} of mapping){
+   const a=role(claim), b=target?role(target):'shared';
+   const dir=a==='shared'&&b==='shared'?'shared':a+'-'+b;
+   if(!Object.hasOwn(sharedDirections,dir)||(side&&side!==dir)||(target&&claim.access!==target.access)||
+      (!twoExports(dir)&&claim.access!=='RWO')||(!target&&dir!=='shared'))return null;
+   for(const v of [claim,target]){
+     if(!v||role(v)!=='shared')continue;
+     const type=v.volumeSource.fsType||'';
+     if((!type&&dir!=='shared')||(kernel&&kernel!==type))return null;
+     kernel=type;
+   }
+   side=dir;
+ }
+ return {side,kernel};
 }
 function unixPair(rows,mapping){
  if(!managed||!rows.length||mapping.length!==rows.length||(rows.length===1&&destKind==='persistentVolume'))return null;
@@ -1034,40 +1066,90 @@ function unixPair(rows,mapping){
  for(const [i,{claim:c,target,sc,name}] of mapping.entries()){
    if(!c||c.uid!==rows[i].uid||c.access!==rows[i].access||type(c)!==type(rows[i])||c.ns!==rows[0].ns||(target&&target.ns!==c.ns))return null;
    const hint=classNetwork(storageClasses.find(s=>s.name===sc));
-   const dir=shared?'shared':nfs(c)&&(target?nfs(target):hint==='NFS')?'both':
+   const dir=shared?shared.side:nfs(c)&&(target?nfs(target):hint==='NFS')?'both':
      nfs(c)&&(target?disk(target):!hint)?'source':
      disk(c)&&(target?nfs(target):hint==='NFS')?'destination':'';
-   if(!dir||(side&&dir!==side)||(target&&target.access!==c.access)||(c.access==='RWX'&&!['both','shared'].includes(dir)))return null;
+   if(!dir||(side&&dir!==side)||(target&&target.access!==c.access)||(c.access==='RWX'&&!twoExports(dir)))return null;
    side=dir;
    if(!target||![c,target].every(v=>v.phase==='Bound'&&v.uid&&v.pvUid&&!v.risk))ready=false;
    else pins.push([c.ns,c.uid,c.pvUid,side,sc,name,target.uid,target.pvUid]);
  }
  const native=side==='both'&&nativeNfs4Acl;
  const key=ready?JSON.stringify([pins,linkAware,native]):'';
- return {side,native,count:rows.length,key,confirmed:!!key&&nfsConsent.permissions===key&&nfsConsent.writers===key};
+ return {side,native,shared,count:rows.length,key,confirmed:!!key&&nfsConsent.permissions===key&&nfsConsent.writers===key};
 }
 function unixChecks(pair,review){
  if(!pair)return '';
- const direction=pair.side==='shared'?'Between two kernel mounts with POSIX access lists':pair.side==='both'?'Between two NFS shares':pair.side==='source'?'From an NFS share to a mounted disk':'From a mounted disk to an NFS share';
- const checks=[['permissions',pair.side==='shared'?
-   'Both claims use whole, independent subvolumes with matching numeric owners and Linux access lists. No custom security labels, outside links, hidden rules or special files are required.':pair.native?
+ const direction=pair.shared?sharedDirections[pair.side]:pair.side==='both'?'Between two NFS shares':pair.side==='source'?'From an NFS share to a mounted disk':'From a mounted disk to an NFS share';
+ const checks=[['permissions',pair.shared?
+   'Both claims use independent whole volumes with compatible numeric owners and Linux access lists. No custom security labels, outside links, hidden rules or special files are required.':pair.native?
    'Both exports use NFSv4 with the same identity mapping. They expose one ordered native access list for each file and folder. There are no symbolic links, separate audit lists, custom labels or special files.':linkAware?
    'Both ends use the same numeric owners. Only Unix modes and Linux POSIX access lists apply. There are no native NFSv4 rules, custom labels or special files.':
    'I checked every source and destination. They use matching numeric owners and ordinary Unix permissions, with no ACLs, custom labels, links or special files.'],
  ['writers','Only the planned applications use these volumes. No other client will write during migration. K8ator checks Kubernetes workloads in this cluster only.']];
- return `<section class="impact" data-guide="unixNfs"><strong>${pair.side==='shared'?'Shared POSIX files':pair.native?'Native NFSv4 permissions':'Unix-only NFS copy'}</strong>
+ return `<section class="impact" data-guide="unixNfs"><strong>${pair.shared?'Shared POSIX files':pair.native?'Native NFSv4 permissions':'Unix-only NFS copy'}</strong>
   <div>${direction}. ${pair.count} claim${pair.count===1?'':'s'}. The switch waits for all writers to stop and every final file and metadata check to pass. It cannot stop outside clients or translate access rules.</div>
   ${pair.key?checks.map(([id,label])=>`<label class="planCheck"><input type="checkbox" id="unix-${id}" data-nfs-check="${id}" ${nfsConsent[id]===pair.key?'checked':''} ${submitting?'disabled':''}>${label}</label>`).join(''):
   '<div>Connect the new storage first. Confirm the permissions and which applications use the volumes after all claims are bound. Creating the claim alone does not start the copy.</div>'}
   ${review&&pair.key&&!pair.confirmed?'<div role="status">Confirm both checks to start the copy.</div>':''}</section>`;
 }
+
+// Approval is an in-memory decision for one reviewed run. No draft, local
+// storage, namespace name or replacement binding can carry it forward.
+let accessConsent={};
+function accessKey(rows,mapping,opts){
+ if(!managed||discoveryMode!=='quickstart'||!rows.length||!runId||!namespaceUids.get(rows[0].ns)||
+    !watched.includes(rows[0].ns)||mapping.length!==rows.length||
+    mapping.some(({claim,target})=>!target||[claim,target].some(v=>!v?.uid||!v.pvUid||v.risk||v.phase!=='Bound'||v.ns!==rows[0].ns)))return '';
+ return JSON.stringify([runId,namespaceUids.get(rows[0].ns),opts.mode,opts.timed,opts.nfs?.side,
+   mapping.map(({claim:c,target:t})=>[c.ns,c.uid,c.pvUid,t.uid,t.pvUid])]);
+}
+function accessPanel(rows,mapping,opts){
+ const key=accessKey(rows,mapping,opts);
+ if(!key||opts.reason)return '';
+ const a=accessConsent.key===key?accessConsent:{};
+ const raw=rows.length===1&&rows[0].mode==='Block'&&!opts.timed&&destKind!=='persistentVolume';
+ const file=rows.every(c=>c.mode==='Filesystem')&&(opts.stopFirst||opts.mode==='online');
+ if(!raw&&!file)return '';
+ const field=(id,text)=>'<label class="planCheck"><input type="checkbox" data-run-access="'+id+'" id="grant-'+id+'" '+(a[id]?'checked':'')+'>'+text+'</label>';
+ const disk=raw?field('raw','Allow the copy and check Pods to join the Unix group that can access both raw devices for this run.')+
+    (a.raw?'<label>Device group number (GID)<input type="number" min="1" max="2147483647" id="deviceGroup" data-run-access="gid" value="'+esc(a.gid||'')+'"></label><p class="planHelp">Ask the cluster administrator for the numeric group. Do not guess it. The source device stays read-only.</p>':''):'';
+ const owners=file?field('owners','Allow owner access on the selected volumes for this run. The copy Pod runs as user 0 to preserve owners and modes. It can read private files, including recovery folders, and change files on the destination. The source stays read-only.'):'';
+ const scratch=opts.nfs?'<label>Temporary records StorageClass<select id="accessScratch" data-run-access="scratch"><option value="">Choose a writable disk class</option>'+
+    storageClasses.map(s=>'<option value="'+esc(s.name)+'" '+(a.scratch===s.name?'selected':'')+'>'+esc(s.name)+'</option>').join('')+'</select></label><p class="planHelp">Shared copies need owner access and a separate disk for the transfer record. Use a class that provisions a writable filesystem for this worker.</p>':'';
+ const list=file&&rows.length>=16?field('inventory','Allow this run’s coordinator and restore account to list every PV in this cluster, including unrelated namespaces, to speed up repeated checks.')+
+   '<p class="planHelp">Optional. Quickstart grants the controller this read access at installation. Selecting this also grants it to the run account until the run’s access binding is removed, even after its Job ends. Anyone able to use that account gets the same access. Leave unchecked for named volume checks. Writes stay limited to selected PVs.</p>':'';
+ return '<section class="impact" data-guide="workerAccess"><strong>Access for '+esc(rows[0].ns)+' / '+esc(runId)+'</strong><p class="planHelp">Review these approvals for the bound storage below. Cluster security policy still applies. Data Pods have no Kubernetes token.</p>'+owners+scratch+disk+list+'</section>';
+}
+function accessRequest(rows,mapping,opts){
+ const key=accessKey(rows,mapping,opts);
+ const a=key&&key===accessConsent.key?accessConsent:{};
+ const identity={namespaceUid:namespaceUids.get(rows[0].ns),runId};
+ const payload={};
+ if(a.inventory&&rows.length>=16)payload.inventoryApproval={...identity,mode:'list-cluster-volumes'};
+ if(a.owners&&rows.every(c=>c.mode==='Filesystem')){
+   payload.volumeAccess={...identity,mode:'preserve-file-owners'};
+   if(opts.nfs){
+     if(!storageClasses.some(c=>c.name===a.scratch))throw Error('Choose a disk StorageClass for temporary transfer records.');
+     payload.volumeAccess.scratchClass=a.scratch;
+     if(opts.nfs.shared)payload.volumeAccess.sharedFilesystem=opts.nfs.shared.kernel;
+   }
+ }
+ if(opts.nfs&&discoveryMode==='quickstart'&&!payload.volumeAccess)throw Error('Shared storage needs owner access for this run. Check the access settings on this review.');
+ if(a.raw&&rows.length===1&&rows[0].mode==='Block'&&!opts.timed){
+   if(!/^[1-9][0-9]{0,9}$/.test(a.gid||'')||Number(a.gid)>2147483647)throw Error('Enter the verified positive device group number.');
+   payload.volumeAccess={...identity,mode:'read-write-device-group',group:Number(a.gid)};
+ }
+ return payload;
+}
+
 function executionRestriction(rows,mapping,pair=unixPair(rows,mapping)){
   if(rows.length===1&&destKind==='persistentVolumeClaim'&&destNamespace&&destNamespace!==rows[0].ns)
     return 'Choose a destination in '+rows[0].ns+'. Both claims must be in the same namespace.';
   if(new Set(rows.map(c=>c.ns)).size>1)return 'Split the selection by namespace. Each plan can use only one namespace.';
   if(pair){
     const ns=rows[0].ns;
-    if(controllerState?.unixNfsNamespaces?.includes(ns))return '';
+    if(controllerState?.unixNfsNamespaces?.includes(ns)||managed&&discoveryMode==='quickstart'&&namespaceUids.has(ns))return '';
     if(!controllerState?.fileOwnerNamespaces)return 'Refresh controller permissions for '+ns+'. NFS requires a file owner policy and temporary state storage.';
     if(!controllerState.fileOwnerNamespaces.includes(ns))
       return 'K8ator lacks permission to preserve file owners in '+ns+'. Ask an administrator to enable file owner access for this namespace.';
@@ -1093,8 +1175,8 @@ function executionRestriction(rows,mapping,pair=unixPair(rows,mapping)){
         return name+'shared copies need dynamically provisioned CSI claims.';
       if(c.access==='RWX'){
         if(sharedCandidates(rows,mapping)&&!sharedPosix)
-          return name+'confirm both sides are kernel ' + sharedMountName + ' shares below if that matches your storage. Otherwise choose two compatible NFS shares.';
-        return name+'RWX needs two matching NFS shares or two kernel ' + sharedMountName + ' shares. A disk and a share require RWO. Keep each copy direction in a separate plan.';
+          return name+'confirm the shared POSIX filesystem checks below if your storage meets those requirements.';
+        return name+'RWX needs two compatible NFS or shared POSIX volumes. A disk and a share require RWO. Keep each copy direction in a separate plan.';
       }
       return name+'choose an RWO disk and NFS share, or two NFS shares with matching RWO or RWX. Separate mixed directions.';
     }
@@ -1134,7 +1216,7 @@ function copyOptions(rows,mapping){
  const create=managed&&(rows.length>1||destKind==='storageClass')&&!restriction;
  let isolated,why='';
  for(const c of rows){
-   if(['both','shared'].includes(nfs?.side)&&c.access==='RWX')continue;
+   if(twoExports(nfs?.side)&&c.access==='RWX')continue;
    const nodes=new Set((c.consumers||[]).filter(p=>!['Succeeded','Failed'].includes(p.phase)).map(p=>p.node));
    const issue=c.access==='RWOP'?'only one pod can use this claim':
      !nfs&&c.volumeSource?.separateOnlineMount&&c.publishedForWrite?'the active disk needs a separate read-only copy':
@@ -1170,7 +1252,7 @@ function copyOptions(rows,mapping){
  const labels=online&&rows.some(c=>controllerState?.labelNamespaces?.includes(c.ns));
  const linkEligible=!labels&&stopFirst&&(!!nfs||volumes.every(c=>['ext4','xfs'].includes(c.volumeSource?.fsType))&&
    mapping.every(m=>m.target||['ext4','xfs'].includes(storageClasses.find(s=>s.name===m.sc)?.fsType)));
- return {mode,nfs,onlineReason,labels,linkEligible,links:linkEligible&&(linkAware||!!nfs?.native||nfs?.side==="shared"),online,offline,stopFirst,cloneEligible,clone,required,explanation,schedule,timed:schedule&&timedCutover,manual,create,reason};
+ return {mode,nfs,onlineReason,labels,linkEligible,links:linkEligible&&(linkAware||!!nfs?.native||!!nfs?.shared),online,offline,stopFirst,cloneEligible,clone,required,explanation,schedule,timed:schedule&&timedCutover,manual,create,reason};
 }
 // Refresh the method without replacing the destination field while typing.
 function destinationChanged(){
@@ -1190,12 +1272,12 @@ function methodPanel(rows){
   ${choice('offline','One-pass copy',opts.offline?'Stop writers before copying. The full transfer and verification take place during downtime.':'Run separately for this storage type.',opts.offline)}
   </div>
   ${!opts.reason?`<p class="planHelp">${esc(opts.explanation)}</p>`:''}
-  ${sharedCandidates(rows,mapping)?`<label class="planCheck" data-guide="unixNfs"><input type="checkbox" id="sharedPosix" ${sharedPosix?'checked':''}>Both sides are ${sharedMountName} shares</label>
-    <p class="planHelp">Choose this only when both sides use the Linux kernel client. Kubernetes can leave the file type blank. The copy worker checks both mounts before writing. This mode checks links, owners and Linux access lists.</p>`:''}
+  ${sharedCandidates(rows,mapping)?`<label class="planCheck" data-guide="unixNfs"><input type="checkbox" id="sharedPosix" ${sharedPosix?'checked':''}>Use the shared POSIX filesystem checks</label>
+    <p class="planHelp">Choose this for a qualified Linux kernel share. A disk and a share require matching RWO claims. Two shares can also use matching RWX claims. For mixed types, bind both claims first. K8ator checks both mounts before writing and verifies links, owners and Linux access lists.</p>`:''}
   ${!opts.reason?unixChecks(opts.nfs,false):''}
   ${opts.labels?'<p class="planHelp"><strong>SELinux checks enabled.</strong> Files and folders must use the same security label as the app’s namespace. This method stops on links. If the app uses a filesystem group (fsGroup), ask its administrator to check OnRootMismatch before migrating so the restart preserves permissions.</p>':''}
   ${opts.nfs?.side==='both'?`<label class="planCheck"><input type="checkbox" id="nativeNfs4Acl" ${opts.nfs.native?'checked':''}>Preserve native NFSv4 access lists</label><p class="planHelp">Choose only when both servers use the same user identities and support ordered NFSv4 rules. K8ator checks every file and folder. Symbolic links and separate audit lists stop this copy.</p>`:''}
-  ${opts.linkEligible&&!opts.nfs?.native&&opts.nfs?.side!=="shared"?`<label class="planCheck"><input type="checkbox" id="linkAware" ${opts.links?'checked':''}>${opts.nfs?'Preserve links and Linux POSIX access lists':'Preserve links on ext4 or XFS'}</label>
+  ${opts.linkEligible&&!opts.nfs?.native&&!opts.nfs?.shared?`<label class="planCheck"><input type="checkbox" id="linkAware" ${opts.links?'checked':''}>${opts.nfs?'Preserve links and Linux POSIX access lists':'Preserve links on ext4 or XFS'}</label>
     <p class="planHelp">Recreate hard links and copy symbolic links without following them. The link index uses up to 16 GiB of temporary disk space per worker. Allow space on the worker node for large trees. The standard scanner stops if it finds links.</p>`:''}
   ${opts.cloneEligible?`<label class="planCheck"><input type="checkbox" id="cloneSeed" ${opts.required?'disabled':''} ${opts.clone?'checked':''}>Use temporary CSI copies while applications run</label>
     ${opts.clone?`<label class="field">VolumeSnapshotClass (optional)<input id="seedClass" value="${esc(seedClass)}" placeholder="Leave empty for direct PVC cloning"></label>
@@ -1239,7 +1321,7 @@ function executionPanel(rows,problems,mapping=targetsFor(rows).mapping){
  const label={startWarm:opts.timed?'Start copy and schedule cutover':'Start staged copy',startOffline:opts.timed?'Schedule one-pass copy':'Start one-pass copy',submitCutover:'Start one-pass migration',saveSchedule:'Schedule migration'}[action];
  const disabled=submitting||!runId||(opts.timed&&!notBefore)||!!(opts.nfs&&!opts.nfs.confirmed);
  if(managed&&needsApproval)return `<div class="inlineActions"><button data-prepare="approve" ${submitting?'disabled':''}>Approve ${prep.approve.length} PVC${prep.approve.length===1?'':'s'} for migration</button><span class="meta">This marks ${prep.approve.map(p=>esc(p.name)).join(', ')} as allowed to move. No copy starts yet. Check this page again for the Start button.</span></div>`;
- if(opts.nfs&&missing&&opts.create&&mapping.every(m=>!m.issue||m.issue==='New staging PVC'))
+ if((opts.nfs||discoveryMode==='quickstart')&&missing&&opts.create&&mapping.every(m=>!m.issue||m.issue==='New staging PVC'))
    return `<button class="primary" data-prepare="provision" ${submitting?'disabled':''}>Create ${missing} staging PVC${missing===1?'':'s'} for review</button>`;
  if(blocked)return `<p class="note">${esc(problems[0])}${problems.length>1?' · Check the other mappings above.':''}</p>${missing&&opts.create&&!autoProvision||missing&&!managed?'<button id="exportDestinations">Download destination PVCs</button>':''}`;
  const probe=!managed&&!['startWarm','startOffline'].includes(action)&&!cutoverProof;
@@ -1406,6 +1488,7 @@ function runGuidance(status,verified,restart,releaseText){
  if(status.coordinatorRetry==='waiting')return panel('block','Disk check failed · waiting for retry','The job has not finished. No replacement is confirmed running yet. Keep the app stopped. This page updates automatically.');
  if(status.coordinatorRetry==='unknown')return panel('block','Disk check failed · retry status unknown','K8ator could not confirm whether a replacement is running. Keep the app stopped and check the migration job before retrying.','storageReview');
  if(status.deviceCheck?.state==='failed')return panel('block','The disk check failed',(status.deviceCheck.reason||'Keep the app stopped.')+' Keep both disks. Ask the storage administrator to check the connection and data before retrying.','storageReview');
+ if(status.preflightStopped&&status.reason)return panel('recovery','Destination check stopped this run',status.reason+' K8ator left the app running. Check the original volumes and resolve the problem before resuming.','resumeCutover');
  if(status.preflightStopped)return panel('recovery','Checks stopped before copying','K8ator has not stopped the selected apps or copied any data. Check the migration Job for the reason. Even a finished Pod can still reference a volume. Confirm the blocker is gone and the original apps and volumes still match the plan. Then choose Resume interrupted migration.','resumeCutover');
  if(status.status==='Failed')return panel('recovery','Migration needs attention','Keep both copies. If the switch began, keep the entire app stopped. Review storage and recovery before retrying.','storageReview');
  if(status.cutover){
@@ -1435,7 +1518,7 @@ function runGuidance(status,verified,restart,releaseText){
    const stop=status.quiesce==='selected'?'K8ator will stop the selected apps. Stop all other writers yourself.':'Stop all apps and outside clients that can change this data first.';
    return panel('switch','Online copy ready. The app still uses its original storage',stop+' When ready for downtime, choose Start final sync & switch. To finish later, set a time or come back through Run history. Copy changes is optional.','finalizeWarm');
  }
- if(status.transferStep==='cancelling')return panel('cancel','Cancellation requested','Wait for the run to show that the scheduled copy was cancelled.');
+ if(status.transferStep==='cancelling')return panel('cancel','Cancellation requested','Wait for the run to show Cancelled. The original volumes remain in use.');
  if(status.transferStep==='final'||status.transferStep==='switch')return panel('switch','Finishing the copy and changing storage','Keep writers stopped. Wait for Verify data. The percentage below measures copy work only.');
  if(status.scheduleKind==='offline')return panel('schedule',scheduled?'One-pass copy scheduled':'Waiting for a start time',scheduled?'K8ator will start automatically. Stop any apps or outside clients you manage before '+new Date(scheduled).toLocaleString()+' (local time).':'Set a local start time for the copy and switch.','timeSettings');
  if(status.transferStep==='offline')return panel('offline','One-pass migration in progress','Leave writers stopped while K8ator copies and switches the storage. Wait for Verify data.');
@@ -1489,11 +1572,12 @@ function existingRun(){
     ${status?.snapshotDeletes?`<p class="planHelp">Snapshot deletion requests · ${esc(status.snapshotDeletes)}. Review storage and recovery for current status. Driver retention can delay removal. Keep driver finalizers intact.</p>`:''}
    ${status?.managerSetupStopped?'<p class="planHelp">This attempt stopped before K8ator could pause the app manager. The app may still be running. Check that the manager has finished applying changes and that the app, claims and storage still match the saved plan. Then resume this run. If the approved settings changed, review a new plan.</p>':''}
    ${status?.temporaryClones?`<p class="planHelp">Temporary online clones · ${esc(status.temporaryClones)}. Keep these PVCs while copying or recovering the run.</p>`:''}
-   ${status?.unixNfs?'<div class="meta" data-guide="unixNfs">'+(status.unixNfs==='shared'?'Shared POSIX files':status.nativeNfs4Acl?'Native NFSv4 ACLs':'Unix-only NFS')+' · '+(['both','shared'].includes(status.unixNfs)?'between shares':status.unixNfs==='source'?'from the share':'to the share')+' · Keep outside writers blocked through verification.</div>':''}
+   ${status?.unixNfs?'<div class="meta" data-guide="unixNfs">'+(Object.hasOwn(sharedDirections,status.unixNfs)?sharedDirections[status.unixNfs]:(status.nativeNfs4Acl?'Native NFSv4 ACLs':'Unix-only NFS')+' · '+(status.unixNfs==='both'?'between shares':status.unixNfs==='source'?'from the share':'to the share'))+' · Keep outside writers blocked through verification.</div>':''}
    ${status?.linkAware?'<div class="meta">Link preservation enabled</div>':''}
    ${timed}
    <div class="runAction" ${staged?'':'hidden'}><div><h3>Refresh staged data</h3><p class="planHelp">Copy changes while the source is still online.</p></div><button id="refreshWarm">Copy changes</button></div>
    <div class="runAction" ${staged?'':'hidden'}><div><h3>Switch claims</h3><p class="planHelp">${timeText?'This starts the switch now and replaces your scheduled time. ':''}Stop writers as planned, finish copying and connect the original names to their new storage.</p></div><button id="finalizeWarm">Start final sync &amp; switch</button></div>
+   <div class="runAction" ${managed&&status?.canCancelSeed?'':'hidden'}><div><h3>Cancel this migration</h3><p class="planHelp">Keep the app on its original storage. The staged copy stays in place for inspection. Any scheduled switch is cancelled.</p></div><button id="cancelSeed" ${submitting?'disabled':''}>Cancel migration</button></div>
    <div class="runAction" ${verify?'':'hidden'}><div><h3>Verify the new volumes</h3><p class="planHelp">Use a separate reader to check the new storage through the names your app uses. Leave the app stopped.</p></div><button id="readBack" ${submitting?'disabled':''}>Verify data</button></div>
    <div class="runAction" ${restart?'':'hidden'}><div><h3>${releaseText}</h3><p class="planHelp">${resumeOnly?'Apply the approved storage change and release the manager. It can start writers according to its configuration. K8ator does not set replicas.':'Restart the apps K8ator stopped with the same number of copies as before. Then check that the app works.'}</p></div><button id="restoreCutover" ${waitingForRestart()||submitting?'disabled':''}>${releaseText}</button></div>
    <details ${recover?'':'hidden'}><summary>Recovery and schedules</summary><p class="planHelp">Resume an interrupted job using its saved plan. An active job keeps running. You can also check due schedules in this namespace.</p>
@@ -1589,7 +1673,7 @@ function batches(mapping){
     groupStatusView=null;
     const status=await getJSON('/api/group-status?namespace='+encodeURIComponent(body.namespace)+'&runId='+encodeURIComponent(body.runId));
     if(lookup!==groupLookup)return;
-    if(result.updated&&['refresh','finalize'].includes(body.action))delete status.canFinalize;
+    if(result.updated&&['refresh','finalize','cancel'].includes(body.action)){delete status.canFinalize;delete status.canCancelSeed}
     if(result.updated&&body.action==='finalize')status.transferStep='final';
     rememberSwitch(status);
     groupStatusView=status;
@@ -1626,7 +1710,7 @@ function batches(mapping){
   const evictPods=[...evictions].map(uid=>pods.get(uid));
   if(evictPods.some(p=>!p))throw Error('A selected pod disappeared or changed. Review the current writers again.');
   const limit=planLimit(selection);
-  return {namespace:selection[0].ns,runId,...(limit==='auto'?{}:{copyLimit:limit}),quiesce:(scale.length||evictPods.length)?'selected':'manual',scale,members,
+  return {namespace:selection[0].ns,runId,...accessRequest(selection,mapping,opts),...(limit==='auto'?{}:{copyLimit:limit}),quiesce:(scale.length||evictPods.length)?'selected':'manual',scale,members,
     ...(evictPods.length?{evictPods}:{}),...(wantPoint?{groupSnapshotClass:groupClass}:{}),
     ...(pair?{unixNfs:pair.side,unixModeOnly:!opts.links,...(pair.native?{nativeNfs4Acl:true}:opts.links?{unixPosixAcl:true}:{}),externalWriterExclusion:'operator-asserted',stopFirst:opts.mode==='offline'}:{}),
     ...(opts.links?{linkAware:true}:{}),cloneSeed:opts.clone,...(opts.clone&&seedClass?{snapshotClass:seedClass}:{}),
@@ -1805,6 +1889,7 @@ function reviewPlan(rows,workloads){
     ${(policy?.kind==='StatefulSet'||rows.some(c=>claimOwners(c).some(o=>o.startsWith('StatefulSet/'))))?`<p class="planHelp">${policy?.kind==='StatefulSet'?'The stopped StatefulSet will be replaced with the updated claim template.':'Check the storage class for future StatefulSet replicas before scaling out.'}</p>`:''}
     ${preview?`<details id="planPreview"><summary>Inspection details</summary>${renderMigrationPreview(preview)}</details>`:''}
     ${!opts.reason?unixChecks(opts.nfs,true):''}
+    ${accessPanel(rows,mapping,opts)}
     ${verifiedIdentities()}${executionPanel(rows,problems,mapping)}${runMessages()}</div></article>`;
 }
 // A draft can restore mappings, never execution authority or a previously submitted Job.
@@ -1849,7 +1934,7 @@ function loadDraft(draft){
  }
  runId=notBefore=batchMappings=namePattern=batchClass='';blockGeometry='exact';
  selectionChangedLive();
- nfsConsent={};nativeNfs4Acl=false;sharedPosix=false;linkAware=false;cloneSeed=false;seedClass='';
+ nfsConsent={};accessConsent={};nativeNfs4Acl=false;sharedPosix=false;linkAware=false;cloneSeed=false;seedClass='';
  copyMode=['online','offline'].includes(draft.copyMode)?draft.copyMode:'';
  autoProvision=managed&&draft.autoProvision===true;
  if(managed&&rows.length>1&&Number.isInteger(draft.copyLimit)&&draft.copyLimit>0&&draft.copyLimit<=rows.length){
@@ -2140,6 +2225,10 @@ function cutoverAction(id){
   // probing. Avoid mounting each volume twice for an immediate submission.
   if(managed&&id!=='checkEligibility'){
    const target=manual?{uid:manual.claimUid,pvUid:manual.pvUid,pv:manual.pv}:destination;
+   if(!schedule&&!manual&&source.mode==='Block'){
+     const rows=selectedLive(),mapping=targetsFor(rows).mapping;
+     Object.assign(body,accessRequest(rows,mapping,copyOptions(rows,mapping)));
+   }
    if(!source?.pvUid||!target?.pvUid||!target?.uid)throw Error('Refresh inventory to check both bindings before continuing.');
    body.expected={source:{claimUid:source.uid,pvUid:source.pvUid},destination:{claimUid:target.uid,pvUid:target.pvUid}};
    if(schedule){
@@ -2245,6 +2334,9 @@ document.addEventListener('click',e=>{
    pendingTime='';
    warmPost('/api/group-control',request);return;
  }
+ if(b.id==='cancelSeed'){
+  if(!managed||!groupStatusView?.canCancelSeed||!confirm('Cancel '+groupNamespace+'/'+groupRun+' and keep the app on the original volumes? This also cancels any scheduled switch.'))return;
+  warmPost('/api/group-control', {namespace:groupNamespace, runId:groupRun, action:'cancel'});return}
  if(b.id==='refreshWarm'){warmPost('/api/group-control', {namespace:groupNamespace, runId:groupRun, action:'refresh'});return}
  if(b.id==='finalizeWarm'){
   const early=groupStatusView?.scheduledFor?'This replaces the scheduled time. ':'';
@@ -2312,7 +2404,7 @@ function selectionChangedLive(nextPage='edit'){
   quiesce='manual';pauseManager='';linkAware=false;cloneSeed=false;seedClass='';copyMode='';autoProvision=managed;notBefore='';timedCutover=false;
   scaleName='';scaleKind='Deployment';
   manualReservation=null;
-  externalWriterSelection='';nfsConsent={};nativeNfs4Acl=false;sharedPosix=false;
+  externalWriterSelection='';nfsConsent={};accessConsent={};nativeNfs4Acl=false;sharedPosix=false;
   const rows=selectedLive();
   if(rows.length===1){
     const row=rows[0];
@@ -2447,6 +2539,16 @@ document.addEventListener('input',e=>{
 document.addEventListener('change',e=>{
   const t=e.target;
   const data=t.dataset||{};
+  if(['raw','gid','inventory','scratch','owners'].includes(data.runAccess)){
+    const rows=selectedLive(),mapping=targetsFor(rows).mapping;
+    const key=accessKey(rows,mapping,copyOptions(rows,mapping));
+    if(key&&!submitting){
+      if(accessConsent.key!==key)accessConsent={key};
+      accessConsent[data.runAccess]=t.type==='checkbox'?t.checked:t.value;
+      if(data.runAccess==='raw'){delete accessConsent.gid;livePlan()}
+    }
+    return;
+  }
   if(t.id==='draftFile'){openDraft(t.files?.[0]);return}
   if(t.id==='selectableOnly'){selectableOnly=t.checked;liveRows();return}
   if(t.id==='liveClass'){storageFilter=t.value;liveRows();return}

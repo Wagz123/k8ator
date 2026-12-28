@@ -58,6 +58,8 @@ await page.route('**/*',async route=>{
     if(path==='/api/group-warm'){
       assert.ok(approved);
       assert.equal(body.stopFirst,true);
+      assert.deepEqual(body.volumeAccess,{mode:'preserve-file-owners',namespaceUid:uid,runId:body.runId});
+      assert.equal(body.inventoryApproval,undefined);
       assert.deepEqual(body.members.map(x=>[x.sourceClaim,x.destinationClaim]),[['orders','next']]);
       return route.fulfill({json:{created:true,warm:false}});
     }
@@ -178,6 +180,8 @@ try{
   await click('[data-prepare=approve]');
   await page.waitForSelector('#startOffline');
   assert.ok(!posts.some(p=>p.path==='/api/group-warm'));
+  assert.equal(await page.isChecked('#grant-owners'),false);
+  await click('#grant-owners');
   await click('#startOffline');
   await click('#readGroup');
   await page.waitForSelector('#storageReview');

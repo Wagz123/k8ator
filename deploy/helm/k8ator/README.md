@@ -1,6 +1,8 @@
 # K8ator Helm chart
 
-**K8ator 0.2.1-beta.1 is still in testing.** Use disposable data in an isolated cluster. Use the [matching release](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.1). Install K8ator for a migration project and [remove it safely](#safe-removal) after verification and recovery decisions. Keep the chart and settings for the entire project.
+**K8ator 0.2.1-beta.2** is still undergoing testing. Try it in your test cluster before using it with production workloads. Use the [matching release](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.2). Install K8ator for a migration project and [remove it safely](#safe-removal) after verification and recovery decisions. Keep the chart and settings for the entire project.
+
+K8ator uses Kubernetes and compatible storage drivers (CSI) for vendor-independent migration. Move data between compatible StorageClasses or manually provisioned PVs and PVCs in one Kubernetes cluster. Check the Kubernetes storage driver, mount and security policies at both ends. The limit is 200 source PVCs per plan in one app namespace.
 
 A claim (PVC) is the named request for storage an app uses. Kubernetes connects it to a volume (PV) backed by a disk or shared folder. A StorageClass tells Kubernetes how to request new storage. A namespace groups Kubernetes objects such as the app and its claims.
 
@@ -10,15 +12,19 @@ A claim (PVC) is the named request for storage an app uses. Kubernetes connects 
 
 **Install once for the cluster.** A cluster administrator can use one Helm command. With the defaults, K8ator discovers current and future application namespaces automatically. Each migration plan stays in one namespace. When an app adds a claim, refresh **Inventory** to see it. New namespaces need no Helm upgrade, permissions change or separate K8ator installation.
 
-> **Check who you trust first.** The default gives the controller broad Kubernetes permissions across the cluster. It can change workloads, create and delete Pods and claims, update volumes and grant access for a run. K8ator treats protected namespaces as read-only in the application. Kubernetes role-based access control (RBAC) does **not** enforce those exclusions. Anyone who can operate the console shares the controller’s authority. Restrict access to the controller namespace and the port forward. For a shared cluster or limited access, [choose a narrower mode](#choose-access-before-installing) before installing.
+> **Check who you trust first.** The default gives the controller broad Kubernetes permissions across the cluster. It can list **all PVs**, including unrelated storage, change workloads, create and delete Pods and claims, update volumes and grant access for a run. K8ator treats protected namespaces as read-only in the application. Kubernetes role-based access control (RBAC) does **not** enforce those exclusions. Anyone who can operate the console shares the controller’s authority. Restrict access to the controller namespace and the port forward. For a shared cluster or limited access, [choose a narrower mode](#choose-access-before-installing) before installing.
+
+**What a namespace list limits.** `watchNamespaces` restricts workload operations to the named namespaces. In both Quickstart and scoped migration modes, the controller can still get, update and patch PVs across the cluster and get and create ClusterRoles and ClusterRoleBindings. Those controller permissions have no object-name restriction. A run’s permission to change PVs is limited to its named volumes. Inventory-only mode grants no PV or migration permissions.
+
+### Install the published version
 
 Use an isolated test cluster, a trusted workstation, Helm with OCI support and `kubectl`. Check `kubectl config current-context` and `helm list -A` before proceeding. Stop if the cluster is wrong, an installation already manages these apps or the permissions are unsuitable. For a **fresh installation** with the defaults, run once.
 
 ```bash
-helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.1 -n k8ator-system --create-namespace
+helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.2 -n k8ator-system --create-namespace
 ```
 
-Helm installs the temporary controller in `k8ator-system` and starts the Deployment. Wait for the controller Pod to become Ready. Check with `kubectl -n k8ator-system get pods`. If installation fails, inspect `helm status k8ator -n k8ator-system` and the controller Pod events. Do not reinstall over a failure. With permission to forward the port, use your existing administrator login. No values file or new operator account is required.
+Helm installs the temporary controller in `k8ator-system` and starts the Deployment. Wait for the controller Pod to become Ready. Check with `kubectl -n k8ator-system rollout status deploy/k8ator-controller`. If installation fails, inspect `helm status k8ator -n k8ator-system` and the controller Pod events. Do not reinstall over a failure. With permission to forward the port, use your existing administrator login. No values file or new operator account is required.
 
 ```bash
 kubectl -n k8ator-system port-forward --address 127.0.0.1 deploy/k8ator-controller 18082:8080
@@ -32,6 +38,22 @@ Leave the terminal open. When it prints `Forwarding from 127.0.0.1:18082`, open 
 4. Choose **Review 1 PVC**. Check the app, source and destination. **Stop at review.** This preview leaves the data in place. Do not approve, provision, schedule or start a move during this exercise. Press Ctrl+C in the forwarding terminal to disconnect. The installation remains in the cluster.
 
 [Illustrated Quickstart](https://k8ator.deduplicated.space/docs/quickstart/) · [Check your storage](https://k8ator.deduplicated.space/docs/requirements/) · [Safe removal](https://k8ator.deduplicated.space/docs/retirement/)
+
+### Check access before a migration
+
+For a first look, stop at review. For a real move in Quickstart, bind the empty destination before approving access. Check the namespace, run ID, and the UIDs of both claims and both volumes. A UID identifies one object even if its name is reused. Stop and review again if any identity changes. Claim approval and permission to read or change the data are separate decisions.
+
+- **Files.** Leave owner access off when ordinary access works. If needed and authorized, the copy Pod can run as user 0 for this run. It can read private files, including an empty `lost+found`, and change the destination. The source stays read-only. Stop for unexpected data. Never remove files to pass a check. Shared filesystem copies need owner access and a writable disk StorageClass for transfer records. In a scoped installation, use the approved namespace settings instead of Quickstart permissions.
+- **Shared POSIX storage.** Check the exact mount type, Linux access lists and links. A mixed pair needs two bound claims and one direction per plan. Match RWO with ext4 or XFS. Two shares can also use matching RWX. Confirm compatible permissions and control every outside client.
+  - **Compare the volume roots.** The top folder of a volume can have extended attributes even when it contains no files. For every shared POSIX pair, both roots must have exactly the same `user.*` names and byte-for-byte values. An empty value differs from a missing key. Stop on any mismatch and leave the attributes intact.
+  - **Check each NFS mount.** Check for `user.*` attributes anywhere on either volume, including the root. If you find any and the pair includes NFS, every NFS mount in the pair must show the negotiated option `vers=4.2` (NFSv4.2). Exact readback is also required. The destination must return the same bytes for each value. The version alone cannot make different roots match.
+  - **Rehearse the move.** Selecting a pair asks K8ator to check it. In a pre-release EKS test, two claims moved from CephFS to CephFS. Four mixed plans between CephFS and either NFSv4.1 or an ext4 disk stopped on the first copy. The apps stayed online and no claim switched. Test your own pair with disposable data.
+- **Raw devices.** For one immediate raw pair, use only the verified numeric group that can read the source and write the destination. Stop if you cannot verify it on both. No per-run group on a schedule.
+- **16 or more filesystem pairs.** Quickstart gives the controller PV list access at installation. Leave the run’s checkbox clear for named reads. In explicit scope, setting `bulkVolumeInventory: true` grants the controller list access at installation and enables it for eligible groups without the Quickstart checkbox. With list access, the coordinator and restore account can list all PVs until the run’s binding is removed, even after the Job ends. Anyone using the account shares this access. Run writes stay limited to selected PVs. Data Pods have no Kubernetes API token.
+
+Select only the Deployment you intend to stop. Shut down other apps and clients yourself. Wait for the mounts to be released. After the switch, choose **Verify data** before **Restart workloads**. Check the replica count and read a recent record through the app. Tests with selected Deployments on an earlier build exercised this sequence. Test your own app before relying on it. A StatefulSet still needs a reviewed policy in explicit scope. A test that restores an app after Cancel does not verify a successful storage switch.
+
+**If a write or flush fails, stop.** A flush asks storage to finish saving earlier writes. A successful write alone does not prove those bytes are safe. Keep apps stopped and block other access. Preserve the source, failed staging volume, run record, events and logs. Check whether a recovery worker is still active. Have the storage owner establish that the previous client cannot write and confirm device health and attachment state. Do not force a detach, start a second copy or reuse either device. Require a verified recovery, a complete independent read and matching identities before any switch or restart. There is no established safe byte count or number of overwrites.
 
 ### Choose access before installing
 
@@ -51,6 +73,20 @@ watchNamespaces: [ledger, invoices]
 
 Save the adjusted list in `base.yaml` and use `-f base.yaml` instead of the single-namespace setting. Keep the controller namespace separate. Adding an app namespace to an explicit list requires a reviewed upgrade of the same release. Keep all existing names and other required settings. Avoid overlapping controllers.
 
+### Retiring a watched namespace
+
+**Keep the watch list current.** With explicit `watchNamespaces`, every listed app namespace must exist. Before retiring one, finish or recover active work across the release, resolve schedules and preserve the records. Review an upgrade that removes the retiring name and its policies while keeping the complete remaining list. An empty list with `quickstart: true` expands access across the cluster. If you need no migration access, plan inventory-only mode or retire the controller.
+
+**If a listed namespace has already disappeared**, work in another namespace can pause. Preserve the current release, Job UID and journal. Check all remaining namespaces, access grants and run identities with the administrator. Do not recreate the namespace under the old name, resubmit the job or upgrade over active work as a routine fix. Agree on recovery first. Confirm the status and identity of the original Job before taking any further action.
+
+In an earlier scoped preview, the controller endpoint returned HTTP 200 while inventory returned HTTP 502. An administrator removed only the vanished entry from `watchNamespaces`, `fileOwnerNamespaces` and `workloadPolicies`. The same Job resumed with the same claims. A separate naming check then refused the move. Review recovery for the actual installation before changing anything.
+
+### StatefulSet permissions and earlier tests
+
+An earlier preview passed two one-pass ext4 moves with two replicas each in explicit scope. They used a named StatefulSet policy, both retention settings at `Retain`, `fileOwnerNamespaces`, a dedicated tokenless `fileWorkerServiceAccount`, `stateStorageClass` and `verifySELinuxLabels: true`. The stopped StatefulSet was replaced. Only the StorageClass in the claim template changed in its specification. Both replicas read the expected data after requested restart. These settings do not authorize default Quickstart to scale a StatefulSet.
+
+**Earlier online refusal.** In a scoped trial on the preceding build, K8ator mistook a staging name ending in `-0-new` for a numbered StatefulSet claim. It stopped before app shutdown or data writes. If review reports an unexpected member, compare every source, template and staging UID. Preserve both claims and stop. Never add the staging claim as a source, change retention or remove a claim to bypass the check. This build checks the complete claim name for a decimal ordinal suffix. It still counts explicit references and retained numbered claims. In a later scoped EKS test before Beta 2 packaging, two-stage moves between Ceph RBD disks and NFS shares passed in both directions using ordinary Unix permissions. After both finished, enabling SELinux label verification for the disk-only tests allowed a separate check of one-pass EBS gp3 to RBD and RBD to gp3. Both passed. The reverse move used replicas 7 and 8. All eight new Pods read the correct data after verification and a requested restart. This required the named policy and does not enable StatefulSet control in default Quickstart.
+
 ### Troubleshoot the first installation
 
 | What you see | What to check |
@@ -66,13 +102,13 @@ Keep logs, identities and rendered files private. For your first disposable exer
 
 ### Before the first copy
 
-Identify all **apps or Pods that can change data on the volume**. These are called **writers**. A Pod runs one or more containers. Check background jobs, scheduled tasks and clients outside Kubernetes that use the same storage. A controller can start a replacement Pod after you stop one. Arrange with each owner to prevent restarts and new jobs during the final copy and checks. K8ator cannot block outside clients. A late change on the old volume can be missing from the new one.
+Identify all **apps or Pods that can change data on the volume**. A Pod runs one or more containers. Check background jobs, scheduled tasks and clients outside Kubernetes that use the same storage. A controller can start a replacement Pod after you stop one. Arrange with each owner to prevent restarts and new jobs during the final copy and checks. K8ator cannot block outside clients. A late change on the old volume can be missing from the new one.
 
 Test a backup and agree on a recovery plan before moving data. Stop every app and client that can write before a one-pass copy. For an eligible two-stage copy the app can continue using the source during the first pass. Stop those apps and clients before the final synchronization and keep them stopped through verification. Confirm the new binding and data before restarting. The replacement claim keeps the name but gets a new unique identifier (UID).
 
 ## Images
 
-The controller and core workers use `ghcr.io/wagz123/k8ator:0.2.1-beta.1`. SMB workers use `ghcr.io/wagz123/k8ator-smb:0.2.1-beta.1`. Both support Linux AMD64 and ARM64. The default pull policy is `IfNotPresent`.
+The controller and core workers use `ghcr.io/wagz123/k8ator:0.2.1-beta.2`. SMB workers use `ghcr.io/wagz123/k8ator-smb:0.2.1-beta.2`. Both support Linux AMD64 and ARM64. The default pull policy is `IfNotPresent`.
 
 - For a registry mirror, set `image.repository` and `image.smbRepository` without tags. Both use `image.tag`, which defaults to the chart app version.
 - To pin by digest, use `image.digest` and `image.smbDigest` with the corresponding manifest digests, each starting with `sha256:`. Use multi-platform index digests for mixed architectures. Each digest takes precedence over the shared tag.
@@ -80,7 +116,7 @@ The controller and core workers use `ghcr.io/wagz123/k8ator:0.2.1-beta.1`. SMB w
 - For offline use, import matching images into the Kubernetes runtime on every eligible node. Preserve the complete references or override them to match local names. Confirm that a test Pod using each exact reference starts on each intended node with pulling disabled. Transfer a verified chart archive and install from the local file.
 
 ```bash
-helm install k8ator ./k8ator-0.2.1-beta.1.tgz -n k8ator-system \
+helm install k8ator ./k8ator-0.2.1-beta.2.tgz -n k8ator-system \
   --create-namespace -f base.yaml --set image.pullPolicy=Never --wait
 ```
 
@@ -88,22 +124,22 @@ This offline example uses the explicit list in your reviewed base.yaml. Omit the
 
 ## Optional settings
 
-Use explicit namespace scope for SMB. The SMB coordinator is disabled by default. It needs an eligible Linux AMD64 node. Its full image reference is `smbCoordinator.image`, defaulting to `ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1`. Override it separately for a mirror or digest. Before enabling both `privateHandoffs` and `smbCoordinator.enabled`, provision a dedicated authorized ServiceAccount, an immutable Secret containing `site.json`, and an exclusive writable PVC in the release namespace. Set their names in `smbCoordinator.serviceAccount`, `smbCoordinator.siteSecret`, and `smbCoordinator.stateClaim`. Match the worker image references inside the site policy to the reviewed install. The chart does not create these external resources.
+Use explicit namespace scope for SMB. The SMB coordinator is disabled by default. It needs an eligible Linux AMD64 node. Its full image reference is `smbCoordinator.image`, defaulting to `ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.2`. Override it separately for a mirror or digest. Before enabling both `privateHandoffs` and `smbCoordinator.enabled`, provision a dedicated authorized ServiceAccount, an immutable Secret containing `site.json`, and an exclusive writable PVC in the release namespace. Set their names in `smbCoordinator.serviceAccount`, `smbCoordinator.siteSecret`, and `smbCoordinator.stateClaim`. Match the worker image references inside the site policy to the reviewed install. The chart does not create these external resources.
 
 Leave `workloadPolicies` empty unless a named Deployment or StatefulSet needs explicit management. Review any manager configuration and reconcile Git-backed desired state independently. The chart refuses automatic Git updates. See [all defaults](values.yaml) for copy budgets, approved storage drivers and additional worker permissions.
 
 ## Helm values reference
 
-This reference covers the public K8ator 0.2.1-beta.1 chart. Start with the [installation guide](https://k8ator.deduplicated.space/docs/helm/) or jump to [configuration recipes](https://k8ator.deduplicated.space/docs/helm-profiles/). An empty watch list enables cluster discovery. Review quickstart before installing. An empty string defers a choice or leaves a feature unconfigured as described below. Dotted names represent nested YAML keys.
+This reference covers the public K8ator 0.2.1-beta.2 chart. Start with the [installation guide](https://k8ator.deduplicated.space/docs/helm/) or jump to [configuration recipes](https://k8ator.deduplicated.space/docs/helm-profiles/). An empty watch list enables cluster discovery. Review quickstart before installing. An empty string defers a choice or leaves a feature unconfigured as described below. Dotted names represent nested YAML keys.
 
-Inspect the exact chart you are about to use. Verify the downloaded archive against the [release checksums](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.1) before proceeding. The examples use the scoped `base.yaml` above. Omit both `-f base.yaml` options to review Quickstart instead. A successful render verifies only part of the contract. Kubernetes admission, storage topology, service account access and actual worker mounts still need checking.
+Inspect the exact chart you are about to use. Verify the downloaded archive against the [release checksums](https://github.com/Wagz123/k8ator/releases/tag/v0.2.1-beta.2) before proceeding. The examples use the scoped `base.yaml` above. Omit both `-f base.yaml` options to review Quickstart instead. A successful render verifies only part of the contract. Kubernetes admission, storage topology, service account access and actual worker mounts still need checking.
 
 ```bash
-helm pull oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.1
-helm show values ./k8ator-0.2.1-beta.1.tgz
-helm template k8ator ./k8ator-0.2.1-beta.1.tgz -n k8ator-system \
+helm pull oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.2
+helm show values ./k8ator-0.2.1-beta.2.tgz
+helm template k8ator ./k8ator-0.2.1-beta.2.tgz -n k8ator-system \
   -f base.yaml --show-only templates/controller.yaml
-helm template k8ator ./k8ator-0.2.1-beta.1.tgz -n k8ator-system \
+helm template k8ator ./k8ator-0.2.1-beta.2.tgz -n k8ator-system \
   -f base.yaml --show-only templates/rbac.yaml
 ```
 
@@ -111,9 +147,9 @@ helm template k8ator ./k8ator-0.2.1-beta.1.tgz -n k8ator-system \
 
 | Parameter | Input format and possible inputs | Description | Default if omitted |
 | --- | --- | --- | --- |
-| `watchNamespaces` | List of distinct existing trusted app namespace names. | A nonempty list restricts the controller to the listed namespaces and overrides Quickstart. Use explicit scope for optional elevated worker policies, extra driver approvals, private handoffs, SMB coordination and bulk volume inventory. | `[]` uses `quickstart` to choose the discovery mode. |
-| `quickstart` | Boolean `true` or `false`. | With an empty namespace list, true enables migration for eligible apps in current and future namespaces. False gives read-only cluster inventory. | `true` |
-| `confirmScopeChangeForRevision` | Integer matching the intended Helm revision when a live upgrade requires confirmation. | Confirm an intentional change into a different discovery mode after reviewing permissions and resolving active work. Keep it out of saved values. | Absent. A guarded mode change stops for review. |
+| `watchNamespaces` | List of unique DNS labels, 1–63 characters each. Use existing trusted app namespaces. | A nonempty list limits migration to those namespaces and disables cluster discovery. Keep the controller namespace separate. | `[]` uses `quickstart` to choose the discovery mode. |
+| `quickstart` | Boolean `true` or `false`. | With an empty namespace list, true enables migration in eligible current and future app namespaces. False gives read-only cluster inventory. An explicit namespace list takes precedence. | `true` |
+| `confirmScopeChangeForRevision` | Integer of 2 or greater matching the intended Helm upgrade revision. | For upgrades into Quickstart or inventory only, confirm the exact revision Helm requests after resolving active work and reviewing the grants. Omit on later upgrades. | Unset. Required when entering either discovery mode from a different mode or when the previous Deployment is missing. |
 | `operators` | List of objects with `kind` and `name`. | Grants console discovery and port forwarding in the release namespace. | `[]`. Supply access separately. |
 | `operators[].kind` | Case-sensitive `User` or `Group`. | Selects the Kubernetes RBAC subject type. | Required per entry. |
 | `operators[].name` | Nonempty Kubernetes principal string. Excludes `system:anonymous`, `system:authenticated`, `system:unauthenticated` and `system:serviceaccounts`. | Names the exact user or group. Avoid broad groups. | Required per entry. |
@@ -132,7 +168,7 @@ The console Role allows reading the controller Deployment, reading and watching 
 | `image` | Mapping of repository, version and pull settings below. | Configures the core and SMB worker images. Each nested override changes only that setting. | Packaged settings below. |
 | `image.repository` | Image repository string without tag or digest. | Selects the controller and general workers. | `ghcr.io/wagz123/k8ator` |
 | `image.smbRepository` | Image repository string without tag or digest. | Selects the SMB worker image separately. | `ghcr.io/wagz123/k8ator-smb` |
-| `image.tag` | Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens. | Selects the tag for both repositories unless that image has a digest. | `""` resolves to chart appVersion `0.2.1-beta.1`. |
+| `image.tag` | Quoted string up to 128 characters. First character is a letter, digit or underscore. Remaining characters may also include dots and hyphens. | Selects the tag for both repositories unless that image has a digest. | `""` resolves to chart appVersion `0.2.1-beta.2`. |
 | `image.digest` | Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits. | Pins the core image and overrides its tag. | `""`. Use the effective tag. |
 | `image.smbDigest` | Empty string or `sha256:` plus exactly 64 lowercase hexadecimal digits. | Pins the SMB worker independently. Use its own digest. | `""`. Use the effective tag. |
 | `image.pullPolicy` | `Always`, `IfNotPresent` or `Never`. | Controls registry lookup and cache use for the controller, coordinator and workers. With `Never`, preload each image on every eligible node. | `IfNotPresent` |
@@ -151,7 +187,7 @@ The controller passes pull settings to K8ator's own workload Pods. The SMB coord
 | `sharedFilesystems` | List of kernel filesystem names with 1–32 lowercase letters, digits, underscores or hyphens. See exclusions below. | Approves additional shared POSIX paths. Use kernel mount types, not class or driver names. | `[]`. No additional types. |
 | `stateStorageClass` | StorageClass name string or `""`. Require filesystem support and immediate binding for SMB ledgers. | Selects run-state or resume-ledger storage. Configure it for classless destinations and Unix network moves. | `""`. Ordinary groups use the first filesystem target class or classless state. SMB ledger provisioning uses the cluster default if available. |
 | `filesystemStartupRecovery` | `auto`, `true` or `false`. | Controls POSIX startup write permits. Auto tests admission, true requires the permit and false disables this mechanism. | `auto` |
-| `bulkVolumeInventory` | Boolean `true` or `false`. | Grants cluster-wide PV listing for fresh inventory on groups of at least 16 pairs. Writes remain name-scoped. | `false` |
+| `bulkVolumeInventory` | Boolean `true` or `false`. | With explicit scope this enables PV listing for groups of 16 or more pairs. Quickstart grants the controller list access at install. For a Quickstart run, listing also needs separate approval. Run writes stay limited to named PVs. | `false` |
 | `copyNode` | Kubernetes Node name string or `""`. | Places eligible workers on a common node. Verify topology and capacity. Fixed placement can restrict recovery. | `""`. No chart-selected node. |
 | `parallelCopies` | `auto` or integer 1–200 pairs. Fixed values above 1 require `copyNode`. | Limits active pairs in one plan. Use 1 to serialize. Dashboard and placement limits can lower the actual count. | `auto`. Computed from placement, capacity and pressure. |
 
@@ -194,6 +230,14 @@ A limit changes new admissions. Running helpers can finish and a partially switc
 
 Use different DNS labels up to 63 characters for the probe and file accounts. Neither can be `default`. Keep `k8ator-device-owner` separate when raw ownership is enabled. The file and probe accounts and their admission rules are site responsibilities. An approved account does not guarantee that the worker can read or reproduce every inode. Test data access independently.
 
+**Can a worker run?** Controller permissions let K8ator request a Pod. The app namespace’s admission policy decides whether to accept its account, Linux user ID (UID) and capabilities. A Quickstart approval cannot override policy. A dry run cannot test a mount.
+
+- With `fileOwnerNamespaces`, `fileWorkerServiceAccount` selects the owner-preserving workers. The read-only verifier runs as UID 0 with `DAC_OVERRIDE`. The copy container runs as UID 0 with the same capability plus `CHOWN`, `FOWNER` and `FSETID` to restore ownership and modes. The optional `state-access` initializer uses UID 0 with `CHOWN`, `DAC_OVERRIDE` and `FOWNER` on scratch storage.
+- `probeWorkerServiceAccount` selects non-root probes, placement and ordinary raw workers. A raw probe normally reads one device as UID 65532 with all capabilities dropped, `RuntimeDefault` seccomp and no `fsGroup`. Check actual device access before copying. A supplemental group must already have the required permissions. The scoped `rawDeviceOwnerNamespaces` exception uses its own account.
+- Keep SMB driver mount privileges, share credentials and the non-root coordinator’s `smbCoordinator.serviceAccount` API rights separate from these tokenless workers.
+
+A refusal can leave no Pod. Check the request error and Job events for missing API rights or a security rule. For an admitted Pod, inspect `FailedMount` in events or `Permission denied` in the running worker’s logs. Check the driver or the file and device permissions respectively. Stop if the required worker cannot run under site policy.
+
 ### Workload owners and reconcilers
 
 `workloadPolicies` defaults to `[]`. Each entry authorizes one named workload in a watched namespace. Use one migration per managed workload. Repeated entries for the same workload are ambiguous. See [policy examples](https://k8ator.deduplicated.space/docs/helm-profiles/).
@@ -221,7 +265,7 @@ For HelmRelease, K8ator uses `helm.toolkit.fluxcd.io/v2` and the `helmreleases` 
 | `privateHandoffs` | Boolean `true` or `false`. | Creates the handoff queue ConfigMap and scoped Role and RoleBinding. A queue alone cannot move a share. | `false` |
 | `smbCoordinator` | Mapping of the fields below. | Configures the optional coordinator, separate from the SMB worker. | Packaged settings below, disabled. |
 | `smbCoordinator.enabled` | Boolean `true` or `false`. Requires `privateHandoffs: true` when enabled. | Deploys one Linux AMD64 coordinator replica. | `false` |
-| `smbCoordinator.image` | Nonempty image reference string with approved tag or digest. | Chooses the coordinator independently of `image.tag` and worker digests. | `ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.1` |
+| `smbCoordinator.image` | Nonempty image reference string with approved tag or digest. | Chooses the coordinator independently of `image.tag` and worker digests. | `ghcr.io/wagz123/k8ator-coordinator:0.2.1-beta.2` |
 | `smbCoordinator.serviceAccount` | Existing dedicated ServiceAccount name in the release namespace. Exclude `default` and `k8ator-controller`. | Supplies the separately authorized coordinator identity. | `""`. Required when enabled. |
 | `smbCoordinator.siteSecret` | Name of an existing immutable Secret in the release namespace. | Supplies the `site.json` policy. Enter only the resource name. | `""`. Required when enabled. |
 | `smbCoordinator.stateClaim` | Name of an existing dedicated writable PVC in the release namespace. | Persists private state. The non-root coordinator must create and reopen a mode `0700` directory. | `""`. Required when enabled. |

@@ -32,6 +32,15 @@ var scratchFull = errors.New("scan scratch quota exceeded")
 var width = errors.New("directory working set exceeds the native scanner limit")
 var empty = sha256.Sum256(nil)
 
+// Only a complete, read-only summary caller can retry these observations.
+// A missing root, permission error, replaced inode or failed read is fatal.
+var directoryMoved = errors.New("directory changed during enumeration")
+var leafVanished = errors.New("regular file disappeared before open")
+
+func moving(err error) bool {
+	return err == directoryMoved || err == leafVanished
+}
+
 type row struct {
 	name, key string
 	inode     uint64
@@ -259,6 +268,9 @@ func open(parent int, e row, dev uint64) (int, syscall.Stat_t, error) {
 	}
 	fd, err := syscall.Openat(parent, e.name, flags, 0)
 	if err != nil {
+		if e.kind == syscall.DT_REG && e.name != "lost+found" && err == syscall.ENOENT {
+			return -1, st, leafVanished
+		}
 		return -1, st, err
 	}
 	if err = syscall.Fstat(fd, &st); err != nil || (e.observed != nil && !same(e.observed, &st)) || st.Ino != e.inode || st.Dev != dev || e.kind == syscall.DT_REG && st.Mode&syscall.S_IFMT != syscall.S_IFREG {
@@ -358,7 +370,13 @@ func stableDir(fd int, st syscall.Stat_t) error {
 		return err
 	}
 	if !same(&st, &end) {
-		return errors.New("directory changed during enumeration")
+		// A change to ownership, mode, identity or link count does not
+		// qualify as a publication into an otherwise stable directory.
+		if st.Dev == end.Dev && st.Ino == end.Ino && st.Mode == end.Mode &&
+			st.Uid == end.Uid && st.Gid == end.Gid && st.Nlink == end.Nlink && st.Mtim != end.Mtim {
+			return directoryMoved
+		}
+		return errors.New("directory identity or metadata changed during enumeration")
 	}
 	return nil
 }
@@ -406,7 +424,7 @@ func scan(path, scratch string, jobs int, budget int64, progress bool) (map[stri
 
 // Optionally retain the exact canonical rows on a caller-owned scratch fd.
 // Both the retained manifest and in-flight ranges count against one quota.
-func scanTo(path, scratch string, jobs int, budget int64, progress bool, manifest *os.File) (map[string]any, error) {
+func scanTo(path, scratch string, jobs int, budget int64, progress bool, manifest *os.File) (summary map[string]any, failure error) {
 	fd, err := syscall.Open(path, syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_RDONLY|syscall.O_CLOEXEC, 0)
 	if err != nil {
 		return nil, err
@@ -486,6 +504,10 @@ func scanTo(path, scratch string, jobs int, budget int64, progress bool, manifes
 		// descriptor and removing scratch.
 		for _, ch := range pending {
 			r := <-ch
+			// Never let a concurrent failure disappear behind a retry.
+			if moving(failure) && r.err != nil {
+				failure = fmt.Errorf("multiple scan failures: %v and %v", failure, r.err)
+			}
 			if r.seg != nil {
 				r.seg.close()
 			}
@@ -575,8 +597,12 @@ func main() {
 	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
-		// Exit 4 lets scan_walk retry with the general scanner. Read failures and
-		// observed mutations must propagate without a fallback.
+		// Report a distinct error only for independent summaries. Do not
+		// fall back to another scanner or reuse partially written output.
+		if moving(err) && !*progress && manifest == nil {
+			os.Exit(5)
+		}
+		// Exit 4 selects the general scanner for unsupported input shapes.
 		if errors.Is(err, width) || errors.Is(err, unsupported) || errors.Is(err, scratchFull) {
 			os.Exit(4)
 		}

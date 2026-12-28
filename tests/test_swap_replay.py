@@ -155,7 +155,8 @@ class BulkReplayTests(unittest.TestCase):
         group.plan.update(parallelCopies=2, members=[{"expected": {"source": {}}}]*4)
         group.journal["members"] = {n: {"step": "copied" if n != "d" else "destination-released"} for n in "abcd"}
         events = []
-        def trace(name, *, overlap):
+        def trace(name, *, overlap, prepared, combine_create):
+            self.assertFalse(prepared or combine_create)
             self.assertTrue(overlap)
             events.append("+" + name)
             yield
@@ -174,7 +175,8 @@ class BulkReplayTests(unittest.TestCase):
         group.plan.update(parallelCopies=2, members=[{"expected": {"source": {}}}]*3)
         group.journal["members"] = {n: {"step":"copied"} for n in "abc"}
         opened = []
-        def failed(name, *, overlap):
+        def failed(name, *, overlap, prepared, combine_create):
+            self.assertFalse(prepared or combine_create)
             opened.append(name)
             yield
             raise CutoverError(["stale reservation"])

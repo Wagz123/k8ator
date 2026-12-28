@@ -1,4 +1,4 @@
-name: Publish verified 0.2.1-beta.1 artifacts
+name: Publish verified 0.2.1-beta.2 artifacts
 on:
   workflow_dispatch:
     inputs:
@@ -11,7 +11,7 @@ on:
         required: true
         type: string
 permissions: {}
-concurrency: release-0-2-1-beta-1
+concurrency: release-0-2-1-beta-2
 jobs:
   publish:
     if: github.repository == 'Wagz123/k8ator' && github.actor == 'Wagz123' && github.triggering_actor == 'Wagz123' && github.ref == 'refs/heads/main'
@@ -33,7 +33,7 @@ jobs:
           [[ "$RID" =~ ^[0-9]+$ && "$SUM" =~ ^[a-f0-9]{64}$ ]]
           api="repos/$GITHUB_REPOSITORY/releases"
           gh api "$api/$RID" > "$RUNNER_TEMP/release.json"
-          jq -e --arg sha "$GITHUB_SHA" '.draft and .prerelease and .tag_name=="v0.2.1-beta.1" and .target_commitish==$sha' "$RUNNER_TEMP/release.json"
+          jq -e --arg sha "$GITHUB_SHA" '.draft and .prerelease and .tag_name=="v0.2.1-beta.2" and .target_commitish==$sha' "$RUNNER_TEMP/release.json"
           jq -r '.assets[] | [.id,.name] | @tsv' "$RUNNER_TEMP/release.json" > "$RUNNER_TEMP/assets"
           while read -r id file; do
             [[ "$file" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]
@@ -43,13 +43,13 @@ jobs:
           sha256sum --strict -c SHA256SUMS
           # Require the exact reviewed set, including SBOMs and corresponding sources.
           sha256sum APKINDEX-{amd64,arm64}.tar.gz \
-            k8ator{,-smb}-0.2.1-beta.1-{amd64,arm64}.{tar.gz,spdx.json} \
-            k8ator-coordinator-0.2.1-beta.1-amd64.{tar.gz,spdx.json} \
-            k8ator-0.2.1-beta.1{.tgz,-source.tar.gz,-third-party-sources.tar.gz} \
+            k8ator{,-smb}-0.2.1-beta.2-{amd64,arm64}.{tar.gz,spdx.json} \
+            k8ator-coordinator-0.2.1-beta.2-amd64.{tar.gz,spdx.json} \
+            k8ator-0.2.1-beta.2{.tgz,-source.tar.gz,-third-party-sources.tar.gz} \
             | LC_ALL=C sort > "$RUNNER_TEMP/expected"
           LC_ALL=C sort SHA256SUMS | cmp - "$RUNNER_TEMP/expected"
           [[ $(wc -l < "$RUNNER_TEMP/assets") == 16 ]]
-          for file in k8ator{,-smb}-0.2.1-beta.1-{amd64,arm64}.tar.gz k8ator-coordinator-0.2.1-beta.1-amd64.tar.gz k8ator-0.2.1-beta.1.tgz; do
+          for file in k8ator{,-smb}-0.2.1-beta.2-{amd64,arm64}.tar.gz k8ator-coordinator-0.2.1-beta.2-amd64.tar.gz k8ator-0.2.1-beta.2.tgz; do
             grep -Fqx "$(sha256sum "$file")" SHA256SUMS
           done
       - name: Prepare Helm and inspect chart
@@ -59,9 +59,9 @@ jobs:
           curl --fail --silent --show-error --location https://get.helm.sh/helm-v3.22.2-linux-amd64.tar.gz -o helm.tgz
           echo 'ceb5ab7ba9f8e973a79c23fe68b5932dbf4f943cb2de0679aaf54e68794a9ffd  helm.tgz' | sha256sum -c -
           tar xzf helm.tgz linux-amd64/helm
-          linux-amd64/helm show chart k8ator-0.2.1-beta.1.tgz > "$RUNNER_TEMP/chart"
-          grep -Fx 'version: 0.2.1-beta.1' "$RUNNER_TEMP/chart"
-          grep -Fx 'appVersion: 0.2.1-beta.1' "$RUNNER_TEMP/chart"
+          linux-amd64/helm show chart k8ator-0.2.1-beta.2.tgz > "$RUNNER_TEMP/chart"
+          grep -Fx 'version: 0.2.1-beta.2' "$RUNNER_TEMP/chart"
+          grep -Fx 'appVersion: 0.2.1-beta.2' "$RUNNER_TEMP/chart"
           command -v skopeo || sudo apt-get update
           command -v skopeo || sudo apt-get install -y skopeo
       - name: Refuse to replace any existing version
@@ -72,9 +72,9 @@ jobs:
             repo="wagz123/$image"
             token=$(curl -fsS "https://ghcr.io/token?service=ghcr.io&scope=repository:$repo:pull" | jq -er .token)
             echo "::add-mask::$token"
-            tags=(0.2.1-beta.1)
+            tags=(0.2.1-beta.2)
             if [[ "$image" == k8ator || "$image" == k8ator-smb ]]; then
-              tags+=(0.2.1-beta.1-amd64 0.2.1-beta.1-arm64)
+              tags+=(0.2.1-beta.2-amd64 0.2.1-beta.2-arm64)
             fi
             for tag in "${tags[@]}"; do
               status=$(curl -sS -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $token" \
@@ -98,36 +98,36 @@ jobs:
             repo="ghcr.io/wagz123/$image"
             refs=()
             for arch in amd64 arm64; do
-              tag=0.2.1-beta.1-$arch
+              tag=0.2.1-beta.2-$arch
               if [[ "$image" == k8ator-coordinator ]]; then
                 if [[ "$arch" == arm64 ]]; then continue; fi
-                tag=0.2.1-beta.1
+                tag=0.2.1-beta.2
               fi
-              gzip -dc "$image-0.2.1-beta.1-$arch.tar.gz" > "$RUNNER_TEMP/image.tar"
+              gzip -dc "$image-0.2.1-beta.2-$arch.tar.gz" > "$RUNNER_TEMP/image.tar"
               src="docker-archive:$RUNNER_TEMP/image.tar"
               [[ $(skopeo inspect --format '{{.Architecture}}' "$src") == "$arch" ]]
               skopeo inspect --config "$src" | jq -e --arg rev "$GITHUB_SHA" \
-                '.config.Labels | .["org.opencontainers.image.revision"]==$rev and .["org.opencontainers.image.version"]=="0.2.1-beta.1"'
+                '.config.Labels | .["org.opencontainers.image.revision"]==$rev and .["org.opencontainers.image.version"]=="0.2.1-beta.2"'
               skopeo copy --authfile "$DOCKER_CONFIG/config.json" --digestfile "$RUNNER_TEMP/digest" "$src" "docker://$repo:$tag"
               refs+=("$repo@$(cat "$RUNNER_TEMP/digest")")
             done
             if (( ${#refs[@]} > 1 )); then
-              docker buildx imagetools create -t "$repo:0.2.1-beta.1" "${refs[@]}"
+              docker buildx imagetools create -t "$repo:0.2.1-beta.2" "${refs[@]}"
             fi
-            docker buildx imagetools inspect "$repo:0.2.1-beta.1" | tee -a "$GITHUB_STEP_SUMMARY"
+            docker buildx imagetools inspect "$repo:0.2.1-beta.2" | tee -a "$GITHUB_STEP_SUMMARY"
           done
-          linux-amd64/helm push k8ator-0.2.1-beta.1.tgz oci://ghcr.io/wagz123/charts --registry-config "$DOCKER_CONFIG/config.json"
+          linux-amd64/helm push k8ator-0.2.1-beta.2.tgz oci://ghcr.io/wagz123/charts --registry-config "$DOCKER_CONFIG/config.json"
           # Confirm both platforms resolve, and compare the registry configs
           # to the exact offline archives. OCI layer compression can differ.
           for image in k8ator k8ator-smb k8ator-coordinator; do
             for arch in amd64 arm64; do
               if [[ "$image" == k8ator-coordinator && "$arch" == arm64 ]]; then continue; fi
-              ref="ghcr.io/wagz123/$image:0.2.1-beta.1"
-              src="docker-archive:$image-0.2.1-beta.1-$arch.tar.gz"
+              ref="ghcr.io/wagz123/$image:0.2.1-beta.2"
+              src="docker-archive:$image-0.2.1-beta.2-$arch.tar.gz"
               skopeo --override-arch "$arch" inspect --config "$src" > "$RUNNER_TEMP/offline"
               skopeo --override-arch "$arch" inspect --authfile "$DOCKER_CONFIG/config.json" --config "docker://$ref" > "$RUNNER_TEMP/online"
               cmp "$RUNNER_TEMP/offline" "$RUNNER_TEMP/online"
             done
           done
-          linux-amd64/helm pull oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.1 --destination "$RUNNER_TEMP" --registry-config "$DOCKER_CONFIG/config.json"
-          cmp k8ator-0.2.1-beta.1.tgz "$RUNNER_TEMP/k8ator-0.2.1-beta.1.tgz"
+          linux-amd64/helm pull oci://ghcr.io/wagz123/charts/k8ator --version 0.2.1-beta.2 --destination "$RUNNER_TEMP" --registry-config "$DOCKER_CONFIG/config.json"
+          cmp k8ator-0.2.1-beta.2.tgz "$RUNNER_TEMP/k8ator-0.2.1-beta.2.tgz"

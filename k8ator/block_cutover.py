@@ -282,6 +282,18 @@ def _pod_specs(obj):
     return [(spec.get("template") or {}).get("spec") or {}]
 
 
+def ordinal_claim(claim, template, workload):
+    """Match the full PVC name produced by a StatefulSet volumeClaimTemplate.
+
+    Include retained and future ordinals outside the current replica count.
+    A staging PVC such as data-db-0-new is not another ordinal. Explicit PVC
+    references and owner UIDs are checked independently by the callers.
+    """
+    prefix = f"{template}-{workload}-"
+    return bool(template and workload and isinstance(claim, str) and claim.startswith(prefix)
+                and re.fullmatch(r"[0-9]+", claim[len(prefix):]))
+
+
 def eligibility_blockers(claims, workloads):
     reasons = []
     implicated = set()
@@ -295,7 +307,7 @@ def eligibility_blockers(claims, workloads):
             for template in (obj.get("spec") or {}).get("volumeClaimTemplates") or []:
                 base = _meta(template).get("name") or ""
                 for claim in claim_set:
-                    if claim == base or claim.startswith(f"{base}-{name}-"):
+                    if ordinal_claim(claim, base, name):
                         reasons.append(f"StatefulSet/{name} still generates {claim}")
                         implicated.add((kind, name))
         for pod_spec in _pod_specs(obj):
@@ -1503,7 +1515,7 @@ class Api:
         # Only the in-cluster transport owns a different TLS session per reader.
         self._readers = None
 
-    def read_batch(self, paths):
+    def read_batch(self, paths, *, wide=False):
         """Read a small fixed group of independent objects. Never parallelize mutations."""
         def read(path):
             try:
@@ -1513,7 +1525,7 @@ class Api:
                     return None
                 raise
 
-        return self._read_batch(read, paths)
+        return self._read_batch(read, paths, width=8 if wide else 4)
 
     def validation_batch(self, inventories):
         """Finish every independent LIST, including all pages, before exposing any result."""
@@ -1523,20 +1535,50 @@ class Api:
 
         return dict(zip(inventories, self._read_batch(inventory, inventories.values())))
 
-    def _read_batch(self, read, requests):
+    def guard_batch(self, inventories, controllers):
+        """One guard only. Join all LISTs before returning any object to the writer."""
+        def read(task):
+            kind, spec = task
+            if kind == "volume":
+                # Never treat a missing inventory as an empty set.
+                return self.validation_list(*spec)
+            try:
+                return self.get(spec)
+            except ApiStatusError as error:
+                if error.http_code == 404:
+                    return None  # Same discovery semantics as read_batch.
+                raise
+
+        requests = [("volume", spec) for spec in inventories.values()]
+        requests.extend(("controller", path) for path in controllers)
+        # Start the paged lists first. The fixed eight-reader pool can take
+        # the last controller as soon as any reader finishes. No nested pool.
+        rows = self._read_batch(read, requests, width=len(requests))
+        split = len(inventories)
+        return (dict(zip(inventories, rows[:split], strict=True)),
+                dict(zip(controllers, rows[split:], strict=True)))
+
+    def _read_batch(self, read, requests, *, width=4):
         from concurrent.futures import ThreadPoolExecutor, wait
 
         if not isinstance(self.opener, ClusterRequests):
             return [read(item) for item in requests]
         if self._readers is None:
-            self._readers = ThreadPoolExecutor(max_workers=4, thread_name_prefix="k8ator-read")
-        futures = []
-        try:
-            for item in requests:
-                futures.append(self._readers.submit(copy_context().run, read, item))
-        finally:
-            wait(futures)
-        return [task.result() for task in futures]
+            self._readers = ThreadPoolExecutor(max_workers=8, thread_name_prefix="k8ator-read")
+        # Only a measured named-volume scan uses the second four seats.
+        # Finish the current group on every failure. A failed read cannot
+        # leave background work racing the next journal operation.
+        items, results = list(requests), []
+        read = control_pressure.bounded_reader(read)
+        for start in range(0, len(items), width):
+            futures = []
+            try:
+                for item in items[start:start + width]:
+                    futures.append(self._readers.submit(copy_context().run, read, item))
+            finally:
+                wait(futures)
+            results.extend(task.result() for task in futures)
+        return results
 
     def close(self):
         if self._readers is not None:
@@ -1615,6 +1657,19 @@ class ClusterRequests:
         if not token:
             raise ValueError("Missing Kubernetes service account token")
         request.add_header("Authorization", "Bearer " + token)
+        method = request.get_method()
+        if method == "PUT" and (request.selector.startswith("/api/v1/persistentvolumes/")
+                                or "/configmaps/" in request.selector):
+            return self._replace_once(request)
+        if method in {"POST", "DELETE", "PATCH"} and request.data:
+            # Exact core resource endpoints only. Subresources, including
+            # logs, exec, status and proxies, never use the write connection.
+            parts = request.selector.split("/")
+            if (len(parts) == (6 if method == "POST" else 7)
+                    and parts[:4] == ["", "api", "v1", "namespaces"]
+                    and parts[5] in {"persistentvolumeclaims", "pods"}
+                    and all(parts[4:]) and "?" not in request.selector):
+                return self._write_once(request)
         if request.get_method() != "GET":
             return urlopen(request, context=self.context, timeout=30)
         for attempt in range(2):
@@ -1638,16 +1693,62 @@ class ClusterRequests:
                     raise
                 continue
             if not 200 <= response.status < 300:
-                # Retire the connection after a bounded error read. Closing a
-                # persistent connection also closes the unread response.
+                # Missing names are expected during release and prebinding.
+                # Preserve TLS only for a completely consumed, framed 404.
+                # A short/truncated body, an error during read or an oversized
+                # response retires the connection before the next operation.
+                drained = False
                 try:
                     detail = response.read(65536)
+                    drained = (response.status == 404 and len(detail) < 65536
+                               and isinstance(response, http.client.HTTPResponse)
+                               and response.isclosed() and not response.will_close
+                               and (response.chunked or response.length == 0))
                 finally:
                     response.close()
-                    conn.close()
-                    self.local.connection = None
+                    if not drained:
+                        conn.close()
+                        self.local.connection = None
                 raise HTTPError(request.full_url, response.status, response.reason, response.headers, io.BytesIO(detail))
             return response
+
+
+    @timing.measure("conditionalPut")
+    def _replace_once(self, request):
+        return self._write_once(request)
+
+    @timing.measure("writeRequest")
+    def _write_once(self, request):
+        """Reuse TLS for repeated core resource operations. Never replay a write.
+
+        Keep this connection separate from retryable reads. Only return it to
+        this thread after consuming a complete, framed success. On any other
+        outcome the caller must reconcile against the durable API state.
+        """
+        conn = getattr(self.local, "writer", None)
+        self.local.writer = None
+        if conn is not None and time.monotonic() - self.local.finished >= 2:
+            conn.close()
+            conn = None
+        if conn is None:
+            conn = http.client.HTTPSConnection(request.host, context=self.context, timeout=30)
+        try:
+            conn.request(request.get_method(), request.selector, body=request.data,
+                         headers=dict(request.header_items()))
+            with conn.getresponse() as response:
+                if not 200 <= response.status < 300:
+                    raise HTTPError(request.full_url, response.status, response.reason,
+                                    response.headers, io.BytesIO(response.read(65536)))
+                framed = response.chunked or response.length is not None
+                # An unbounded read detects truncation of a Content-Length body.
+                body = response.read()
+                if framed and response.isclosed() and not response.will_close:
+                    self.local.finished = time.monotonic()
+                    self.local.writer = conn
+                return io.BytesIO(body)
+        finally:
+            if self.local.writer is None:
+                conn.close()
 
 
 def kubernetes_client():

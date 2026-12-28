@@ -89,7 +89,9 @@ rules:
 - apiGroups: [""]
   resources: ["persistentvolumes"]
   verbs: [get, update, patch]
-{{- if .Values.bulkVolumeInventory }}
+{{- if or .Values.bulkVolumeInventory (eq $mode "quickstart") }}
+# The controller can grant a read-only inventory to explicitly approved large
+# runs. Worker UPDATE and PATCH rules still name only the pinned PVs.
 - apiGroups: [""]
   resources: ["persistentvolumes"]
   verbs: [list]

@@ -74,7 +74,7 @@ await page.route('**/*',async route=>{
         at:1797570000,stage:'handoff',claim:'orders',result:'failed'}],
       coordinatorTimings:{api:{samples:42,meanMs:4,maxMs:22},switch:{seconds:21},queue:{meanMs:43}}
     }:phase==='scheduled'?{...status,status:'Running',canFinalize:false,scheduleKind:'offline',
-      scheduledFor:'2099-09-01T07:30:00Z',claims:[{name:'orders',namespace:'shop',phase:'Copying'}]}:phase==='interrupted'?{...status,canCancel:true,status:'Failed',canFinalize:false,scheduleKind:null}:phase==='staged'?status:phase==='private'?{...status,kind:'PrivateHandoffStatus',profile:'Two-node filesystem',phase:'complete'}:
+      scheduledFor:'2099-09-01T07:30:00Z',claims:[{name:'orders',namespace:'shop',phase:'Copying'}]}:phase==='interrupted'?{...status,canCancel:true,status:'Failed',canFinalize:false,scheduleKind:null}:phase==='staged'?{...status,canCancelSeed:true}:phase==='private'?{...status,kind:'PrivateHandoffStatus',profile:'Two-node filesystem',phase:'complete'}:
       {...status,canFinalize:false,scheduleKind:null,cutover:true,status:'Complete',
         freshClient:phase==='restart'?{matched:true,client:'reader',digest:'123',expectedDigest:'123'}:null},
     '/api/group-review':{rows:[{claim:'orders',staging:'stage',stagingStatus:'missing',step:'rebound',state:'switched',currentUid:reviewedUid,
@@ -241,6 +241,10 @@ try {
   await page.fill('#helpDialog input','shared folder');
   await click('.helpMatches [data-topic=unixNfs]');
   assert.match(await page.innerText('#helpTitle'),/network share/);
+
+  assert.match(await page.innerText('#helpDialog'),/Use the shared POSIX filesystem checks/);
+  assert.match(await page.innerText('#helpDialog'),/matching ReadWriteMany/);
+  assert.match(await page.innerText('#helpDialog'),/root directory attributes/);
   await click('.helpTools [data-topic=support]');
   assert.equal(await page.locator('#helpDialog .helpSteps p').count(),4);
   seen.add('support');
@@ -266,14 +270,29 @@ try {
   await follow('start',/safe removal checklist/);
   await follow('support',/one Kubernetes cluster/);
   await follow('helm',/watchNamespaces/,/cloneDrivers/,/copyBudget/,/kubectl get pvc -A/,
-    /--version 0\.2\.1-beta\.1 -n k8ator-system --create-namespace/,/--set quickstart=false/);
+    /--set quickstart=false/,/REVIEWED_CHART/,/list all PVs/,/Preserve the Job UID/,/check Pod admission separately/);
+  const chart=read('deploy/helm/k8ator/Chart.yaml');
+  const version=chart.match(/^version:\s*["']?([0-9][-0-9a-zA-Z.+]*)["']?\s*$/m)?.[1];
+  const appVersion=chart.match(/^appVersion:\s*["']?([0-9][-0-9a-zA-Z.+]*)["']?\s*$/m)?.[1];
+  assert.ok(version && appVersion,'missing chart version');
+  assert.equal(version,appVersion,'use matching chart and application versions');
+  const helmText=await page.locator('#helpDialog section').innerText();
+  const installs=helmText.match(/helm install k8ator oci:[^\n]+/g);
+  assert.deepEqual(installs,[`helm install k8ator oci://ghcr.io/wagz123/charts/k8ator --version ${version} -n k8ator-system --create-namespace`]);
+  assert.ok(helmText.includes('helm install k8ator "${REVIEWED_CHART:?select the verified archive}" -n k8ator-system --create-namespace'));
+  console.log('Verified chart and rendered Help install',version);
+
   await follow('images',/image.pullPolicy/,/IfNotPresent/,/ErrImageNeverPull/);
   await click('.helpQuick [data-reference]');
   assert.match(await page.innerText('.helpReference table'),/image\.pullSecrets/);
   await click('.helpReference [data-topic=images]');
-  await follow('workerAccess',/rawDeviceOwnerNamespaces/,/verifySELinuxLabels/);
+  await follow('workerAccess',/rawDeviceOwnerNamespaces/,/verifySELinuxLabels/,/user 0/,/2147483647/,/In Quickstart, at 16 or more filesystem pairs/,/bulkVolumeInventory=true grants list access at installation and enables it for eligible groups without this checkbox/,/binding is removed/,/no API token/,
+    /Admission is the cluster/,/fileWorkerServiceAccount/,/reader gets only DAC_OVERRIDE/,
+    /copy container also gets CHOWN, FOWNER and FSETID/,/state-access initializer/,/probeWorkerServiceAccount/,
+    /raw probe normally reads one device as UID 65532/,/all capabilities dropped/,/no fsGroup/,/k8ator-device-owner/,
+    /driver mount privileges/,/smbCoordinator\.serviceAccount/,/Cluster admission refused/,/FailedMount/,/Permission denied/);
   await follow('block',/sample sectors/,/entire disk/);
-  await follow('rawRecovery',/first sector/,/another writer/);
+  await follow('rawRecovery',/first sector/,/another writer/,/failed flush/,/independent full read/);
   await follow('recovery',/entire group offline/);
   await follow('fileRecovery',/filesystemStartupRecovery/,/checkpoint/);
   await follow('recovery',/journal/);
@@ -365,6 +384,11 @@ try {
     assert.equal(posts.length,writes);
   };
   await actionLink('finalizeWarm',/Show Start final sync/);
+  assert.ok(await page.isVisible('#cancelSeed'));
+  const beforeCancel=posts.length;
+  page.once('dialog',dialog=>dialog.dismiss());
+  await click('#cancelSeed');
+  assert.equal(posts.length,beforeCancel);
   await inspect('run');
   await click('#savedResults [data-help=performance]');
   assert.match(await page.innerText('#helpDialog'),/Writer stop to readiness/);
@@ -605,6 +629,22 @@ try {
   await page.fill('#destName','shared-b');
   assert.equal(await page.isChecked('#sharedPosix'),false);
   await inspect('Shared profile validation');
+  claims.push({...kernelShare('shared-rwo'),access:'RWO',accessModes:['ReadWriteOnce']});
+  for (const [from,to] of [['shared-a','shared'],['shared','shared-a'],['shared-rwo','disk'],['disk','shared-rwo']]){
+    await go('managed');
+    await click('[data-pick='+from+']');
+    await click('nav [data-view=plan]');
+    await select('#destKind','persistentVolumeClaim');
+    await page.fill('#destName',to);
+    await page.locator('#destName').blur();
+    await click('#sharedPosix');
+    assert.equal(await page.isChecked('#sharedPosix'),true);
+    assert.equal(await page.isEnabled(online),true);
+    assert.match(await page.locator('label:has(#sharedPosix)').innerText(),/Use the shared POSIX filesystem checks/);
+    assert.equal(await page.locator('[data-nfs-check=permissions]').count(),1);
+    assert.equal(await page.isChecked('[data-nfs-check=permissions]'),false);
+    assert.equal(await page.locator('#linkAware').count(),0);
+  }
   for (const [from,to] of [['disk','export'],['export','disk']]){
     await go('managed');
     await click('[data-pick='+from+']');

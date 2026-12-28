@@ -35,6 +35,12 @@ class Projection(unittest.TestCase):
         self.assertEqual(gate.wait_for_permit(report_wait=True), "pins")
         self.assertFalse(self.out.getvalue())
 
+    def test_projection_is_sampled_locally_without_an_idle_second(self):
+        self.publish_at = 1.07
+        self.assertEqual(gate.wait_for_permit(report_wait=True), "pins")
+        self.assertLessEqual(self.time, 1.18)
+        self.assertFalse(self.out.getvalue())
+
     def test_wait_and_receipt_are_not_byte_progress(self):
         self.publish_at = 7
         self.assertEqual(gate.wait_for_permit(report_wait=True), "pins")
@@ -80,6 +86,17 @@ class Reminder(unittest.TestCase):
         self.annotations[gate.REFRESH] = "worker"
         self.assertFalse(self.remind())
         self.assertEqual(self.engine.api.patch.call_count, 1)
+
+    def test_filesystem_reminder_keeps_the_same_gate(self):
+        self.member["volumeMode"] = "Filesystem"
+        self.pod["spec"]["containers"][0]["command"] = ["--await-mount"]
+        with patch.dict(self.annotations, {gate.TRANSFER: "unexpected"}):
+            self.assertFalse(self.remind())
+        with patch.dict(self.member, {"writePermit": "other"}):
+            self.assertFalse(self.remind())
+        self.assertTrue(self.remind())
+        self.engine.api.patch.assert_called_once_with("/pod", {"metadata": {
+            "uid": "worker", "resourceVersion": "27", "annotations": {gate.REFRESH: "worker"}}})
 
     def test_missing_or_changed_identity_never_refreshed(self):
         for target, change in (

@@ -16,11 +16,12 @@ approved raw copy in place, without admitting a new writer. Ownership is read fr
 every write. A stale process does not get a write by trusting its memory.
 """
 import argparse
-from collections import deque
+from collections import deque, namedtuple
+from itertools import islice
 import contextlib
 import threading
 from contextvars import ContextVar
-from . import coordinator_timing as timing
+from . import coordinator_timing as timing, unix_nfs
 from .bounded_io import changed_ranges, io_pool, poll_delays
 import errno
 import fcntl
@@ -44,7 +45,7 @@ from .private_state import publish_json
 from .mount_gate import GATE, MountGateRefusal, arm, review_and_release
 from .block_cutover import (
     Api, ApiStatusError, CutoverError, delete_options, dump_documents, hashed_name, inventory_items,
-    consider_helper, csi_identity, emit_copy_progress, flush_copy_progress,
+    consider_helper, csi_identity, emit_copy_progress, flush_copy_progress, ordinal_claim,
     helper_delete_uid, helper_log_path, helper_wait_state, in_cluster_execution, kubernetes_client,
     check_source_metadata, handoff_volume, handoff_pv_metadata, pv_metadata_digest, rebuild_mismatches, LOG_RESULT_BYTES,
     bound_block_bytes, observed_drivers, parse_quantity, portable_metadata, q, volume_attached, with_claim_ref,
@@ -52,7 +53,7 @@ from .block_cutover import (
 )
 from .fidelity import POSIX_ACLS, application_values, apply_security, capture, check_profile, sync_xattr_values
 from . import app_mounts, auto_slots, control_pressure, copy_control, copy_mounts, copy_pool, restart_pacing
-from .scan_walk import Scratch, SpillPaths, WalkStats, scratch_limit, hash_regular_at, manifest_summary, manifest_tree, unescape_path
+from .scan_walk import ScanMovement, Scratch, SpillPaths, WalkStats, scratch_limit, hash_regular_at, manifest_summary, manifest_tree, unescape_path
 from .transfer import lost_found_disposition
 from .static_volume import (
     BETA_STORAGE_CLASS, claim_ref_body, claim_ref_uid_body, claim_storage_class,
@@ -63,6 +64,8 @@ from .static_volume import (
 )
 
 CONTRACT = "k8ator.group-cutover.v1"
+MAX_SOURCE_CLAIMS = 200
+RECOVERY_COMMANDS = frozenset({"restore", "rollback", "cancel"})
 ELIGIBILITY_CONTRACT = "k8ator.cutover-eligibility.v1"
 STS_POLICY_URL = "https://kubernetes.io/docs/reference/kubernetes-api/apps/stateful-set-v1/"
 FILESYSTEM_METADATA = ("mode", "uid", "gid", "posixAcl")
@@ -153,6 +156,15 @@ def plan_config_name(namespace, run_id):
 
 def run_object_name(namespace, run_id):
     return hashed_name("k8ator-gcut", run_id, "group-account", namespace, run_id)
+
+
+def coordinator_account(plan):
+    # Never reuse the bulk subject when a namespace is deleted and recreated.
+    # ClusterRoleBinding subjects name an account, not its UID.
+    if plan.get("runVolumeInventory"):
+        return hashed_name("k8ator-inv", plan["runId"], "inventory-account",
+                           plan["namespace"], plan["namespaceUid"], plan["runId"])
+    return run_object_name(plan["namespace"], plan["runId"])
 
 
 def optional_helper_log(api, path):
@@ -276,8 +288,10 @@ def _normalize_members(members, fidelity, reasons):
     return canonical_members, filesystem
 
 
-def normalize_plan(plan, *, frozen_nfs=False, frozen_smb=False):
-    """Return a canonical plan or raise. This does not contact the API."""
+def normalize_plan(plan, *, frozen_nfs=False, frozen_smb=False, saved=False):
+    """Validate before API access. Only saved access reconstruction and recovery
+    may decode an older over-limit plan. No field in the plan selects this mode.
+    """
     if not isinstance(plan, dict):
         raise CutoverError(["plan must be a JSON object"])
     reasons = []
@@ -301,6 +315,10 @@ def normalize_plan(plan, *, frozen_nfs=False, frozen_smb=False):
     if not isinstance(members, list) or not members:
         reasons.append("members must name at least one claim")
         members = []
+    elif not saved and len(members) > MAX_SOURCE_CLAIMS:
+        raise CutoverError([f"A plan can contain at most {MAX_SOURCE_CLAIMS} source PVCs. Split it into smaller plans."])
+    elif not all(isinstance(member, dict) for member in members):
+        raise CutoverError(["Each member must be a JSON object"])
     scale = plan.get("scale") or []
     for option in ("allowSetRetain", "confirmOverwriteDestination", "warm", "pauseBetweenClaims"):
         if option in plan and type(plan[option]) is not bool:
@@ -424,6 +442,34 @@ def normalize_plan(plan, *, frozen_nfs=False, frozen_smb=False):
         if plan["fileOwners"] is not True or fidelity != "posix" or any(m.get("volumeMode") == "Block" for m in canonical_members):
             raise CutoverError(["File ownership access requires a POSIX filesystem group"])
         result["fileOwners"] = True
+    for option in ("runDeviceAccess", "runVolumeInventory"):
+        if option not in plan:
+            continue
+        if (plan[option] is not True or not plan.get("namespaceUid")
+                or not all(m.get("expected") and m.get("sourcePv") and m.get("destinationPv")
+                           for m in canonical_members)):
+            raise CutoverError(["One-run access requires the original namespace and pinned volumes"])
+        if option == "runDeviceAccess":
+            gid = plan.get("supplementalGroup")
+            if (fidelity != "block" or len(canonical_members) != 1
+                    or type(gid) is not int or not 0 < gid < 2**31):
+                raise CutoverError(["Device access requires a single raw pair and a positive device group"])
+        elif len(canonical_members) < 16 or fidelity != "posix":
+            raise CutoverError(["Inventory approval requires at least 16 file pairs"])
+        result[option] = True
+    if "runFileAccess" in plan:
+        if (plan["runFileAccess"] is not True or not result.get("fileOwners")
+                or not plan.get("namespaceUid") or not plan.get("clusterUid")
+                or not all(m.get("expected") and m.get("sourcePv") and m.get("destinationPv")
+                           for m in canonical_members)):
+            raise CutoverError(["Run-only owner access requires a pinned filesystem plan"])
+        result["runFileAccess"] = True
+    if "runSharedType" in plan:
+        from .unix_nfs import kernel_type
+        if (not result.get("runFileAccess") or result.get("unixNfs") not in unix_nfs.SHARED_PAIRS
+                or not kernel_type(plan["runSharedType"])):
+            raise CutoverError(["A shared mount approval requires a pinned Unix ACL migration"])
+        result["runSharedType"] = plan["runSharedType"]
     if "restartGroups" in plan:
         groups = plan["restartGroups"]
         if (not result.get("fileOwners") or not isinstance(groups, dict)
@@ -530,7 +576,7 @@ def claims_referenced(obj, claim_names):
             base = _meta(template).get("name") or ""
             sts = _meta(obj).get("name")
             for claim in claim_names:
-                if claim == base or claim.startswith(f"{base}-{sts}-"):
+                if ordinal_claim(claim, base, sts):
                     found.add(claim)
     for volume in (_pod_spec(obj).get("volumes") or []):
         claim = (volume.get("persistentVolumeClaim") or {}).get("claimName")
@@ -929,7 +975,7 @@ def _prepare_ext4_target(source, target, mountinfo):
         os.close(root)
 
 
-def copy_tree(source, destination, profile, mountinfo_text=None):
+def copy_tree(source, destination, profile, mountinfo_text=None, *, live_seed=False, _proof=None):
     """Copy a real tree onto a target mount. Refuse unqualified metadata before writing.
 
     The real mount table is read unless a test passes a reconstructed one. An empty
@@ -958,7 +1004,13 @@ def copy_tree(source, destination, profile, mountinfo_text=None):
             os.close(fd)
     if profile == "posix":
         _prepare_ext4_target(source_path, dest_path, mountinfo_text)
-    _copy_directory(source_path, dest_path, profile, batch=_can_batch_sync(dest_path, profile, mountinfo_text))
+    # Only an online seed may bridge two source versions. The digest of the
+    # earlier read is independent of the target. Never infer drift from a
+    # changed timestamp alone, or accept a mixture of two observed trees.
+    movement = _LiveSeedMovement(_proof) if live_seed else None
+    baseline = movement.measure(source_path) if movement else None
+    _copy_directory(source_path, dest_path, profile, batch=_can_batch_sync(dest_path, profile, mountinfo_text),
+                    movement=movement)
     if profile == "posix" and os.getenv("K8ATOR_FILE_OWNER_WORKER") == "1" and dest_path == Path("/dst"):
         src_fd = os.open(source_path, os.O_RDONLY | os.O_DIRECTORY | _nofollow())
         try:
@@ -969,10 +1021,24 @@ def copy_tree(source, destination, profile, mountinfo_text=None):
                 os.close(dst_fd)
         finally:
             os.close(src_fd)
-    source_digest = manifest_summary(source_path)["sha256"]
+    source_digest = movement.measure(source_path, after_copy=True) if movement else manifest_summary(source_path)["sha256"]
     summary = manifest_summary(dest_path)
+    if movement and movement.used:
+        # The interruption consumes the one live movement allowance.
+        # A failure in the first post-copy source scan is special: the
+        # earlier whole tree may already have been copied intact.
+        if _proof and _proof.settled:
+            movement.check_root(source_path)
+            _proof.require(source_path)
+            movement.check_root(source_path)
+        elif movement.measure(source_path) != source_digest:
+            raise ValueError("source kept changing during online seed verification")
     if source_digest != summary["sha256"]:
-        raise ValueError("target readback does not match the copied tree")
+        if not movement or baseline != summary["sha256"] or (movement.used and not (_proof and _proof.settled)):
+            # Distinguish the two failed proofs without logging paths or digests.
+            reason = "earlier manifest mismatch" if baseline != summary["sha256"] else "prior movement"
+            raise ValueError(f"target readback does not match the copied tree ({reason})")
+        summary["sourceAdvanced"] = True
     flush_copy_progress()
     return {"mode":"Filesystem", **summary}
 
@@ -1096,7 +1162,63 @@ def _can_batch_sync(destination, profile, mountinfo):
     return matches[0].partition(" - ")[2].split()[:1] in (["ext4"], ["xfs"])
 
 
-def _copy_directory(source, destination, profile, prefix="", manifest=None, *, batch=False):
+class _LiveSeedMovement:
+    """One allowance per live tree, shared by the scanner and copy threads."""
+
+    def __init__(self, proof=None):
+        self.lock = threading.Lock()
+        self.used = False
+        self.identity = None
+        self.proof = proof
+
+    def check_root(self, root):
+        info = os.stat(root, follow_symlinks=False)
+        identity = (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid)
+        if not stat.S_ISDIR(info.st_mode) or self.identity not in (None, identity):
+            raise ValueError("source root changed during online enumeration")
+        self.identity = identity
+
+    def measure(self, root, *, after_copy=False):
+        # Only this caller knows the tree is the live source. Discard every
+        # partial range and restart at the root, never from a saved cursor.
+        self.check_root(root)
+        try:
+            digest = manifest_summary(root)["sha256"]
+        except ScanMovement as failure:
+            with self.lock:
+                self.consume(failure)
+            self.check_root(root)
+            if after_copy and self.proof:
+                digest = self.proof.pin(root)
+            else:
+                digest = manifest_summary(root)["sha256"]
+        self.check_root(root)
+        return digest
+
+    def consume(self, failure):
+        # Called under the same lock by the reader and all copy threads.
+        if self.used:
+            raise ValueError("source changed repeatedly during online enumeration") from failure
+        self.used = True
+
+    def confirm_missing(self, parent, name, relative, failure):
+        # Only a missing source name at lookup is eligible. Destination
+        # errors, failed reads, staging damage and lost+found are never
+        # treated as churn. Do not depend on application naming patterns.
+        if failure.errno != errno.ENOENT or name == "lost+found":
+            raise failure
+        with self.lock:
+            self.consume(failure)
+            try:
+                os.stat(name, dir_fd=parent, follow_symlinks=False)
+            except FileNotFoundError as check:
+                if check.errno != errno.ENOENT:
+                    raise
+                return
+            raise ValueError("a vanished source name reappeared during online enumeration") from failure
+
+
+def _copy_directory(source, destination, profile, prefix="", manifest=None, *, batch=False, movement=None):
     del prefix, manifest
     with contextlib.ExitStack() as stack:
         def root(path):
@@ -1130,7 +1252,9 @@ def _copy_directory(source, destination, profile, prefix="", manifest=None, *, b
             try:
                 dst = _open_relative(dest_fd, relative)
                 try:
-                    _copy_children(src, dst, relative, profile, frontier, progress, ordered, batch, completed)
+                    _copy_children(src, dst, relative, profile, frontier, progress, ordered, batch, completed, movement)
+                    if movement and movement.proof:
+                        movement.proof.record(relative, dst, capture(src, profile))
                 finally:
                     os.close(dst)
             finally:
@@ -1141,7 +1265,7 @@ def _copy_directory(source, destination, profile, prefix="", manifest=None, *, b
             progress.report("fsync")
 
 
-def _copy_children(src, dst, relative, profile, frontier, progress, ordered, batch, completed):
+def _copy_children(src, dst, relative, profile, frontier, progress, ordered, batch, completed, movement=None):
     device = os.fstat(src).st_dev
     progress.report("traverse")
 
@@ -1151,7 +1275,13 @@ def _copy_children(src, dst, relative, profile, frontier, progress, ordered, bat
             if name in {".", ".."} or (not relative and _skip_empty_lost_found(src, name)):
                 continue
             path = f"{relative}/{name}" if relative else name
-            info = entry.stat(follow_symlinks=False)
+            try:
+                info = entry.stat(follow_symlinks=False)
+            except FileNotFoundError as failure:
+                if movement is None or entry.is_symlink() or entry.is_dir(follow_symlinks=False):
+                    raise
+                movement.confirm_missing(src, name, path, failure)
+                continue
             if stat.S_ISDIR(info.st_mode):
                 _copy_one(src, dst, name, path, device, profile, frontier, progress)
             else:
@@ -1160,11 +1290,12 @@ def _copy_children(src, dst, relative, profile, frontier, progress, ordered, bat
     def write(item):
         # No worker ever touches the owner's directory frontier.
         name, path, _ = item
-        return _copy_one(src, dst, name, path, device, profile, None, progress, batch=batch)
+        return _copy_one(src, dst, name, path, device, profile, None, progress, batch=batch, movement=movement)
 
     with os.scandir(f"/proc/self/fd/{src}") as scanned:
         for size in ordered(write, files(scanned), limit=lambda item: 4 if item[2] >= 1048576 else 8):
-            completed(size)
+            if size is not None:
+                completed(size)
 
 def _copy_new_contents(source, target, advance=None):
     """Copy into a newly created regular file; holes stay holes on extent-aware filesystems."""
@@ -1228,7 +1359,7 @@ def _copy_new_contents(source, target, advance=None):
 
 # Keep per-entry handling separate from traversal. Following a link while classifying it
 # would copy its referent and could leave the selected tree.
-def _copy_one(src, dst, name, child_relative, parent_dev, profile, frontier, progress, *, batch=False):
+def _open_source_child(src, name, child_relative):
     try:
         child = os.open(name, os.O_RDONLY | os.O_DIRECTORY | _nofollow(), dir_fd=src)
         is_dir = True
@@ -1244,6 +1375,17 @@ def _copy_one(src, dst, name, child_relative, parent_dev, profile, frontier, pro
         if error.errno in {errno.ELOOP, errno.ENOTDIR}:
             raise ValueError(f"{child_relative} is a symlink; refusing") from error
         raise
+    return child, is_dir
+
+
+def _copy_one(src, dst, name, child_relative, parent_dev, profile, frontier, progress, *, batch=False, movement=None):
+    try:
+        child, is_dir = _open_source_child(src, name, child_relative)
+    except FileNotFoundError as failure:
+        if movement is None or frontier is not None:
+            raise
+        movement.confirm_missing(src, name, child_relative, failure)
+        return None
     try:
         info = os.fstat(child)
         if not stat.S_ISDIR(info.st_mode) and not stat.S_ISREG(info.st_mode):
@@ -1275,6 +1417,8 @@ def _copy_one(src, dst, name, child_relative, parent_dev, profile, frontier, pro
             if not batch or size >= 1024 * 1024:
                 os.fsync(copied)
                 progress.report("fsync")
+            if movement and movement.proof:
+                movement.proof.record(child_relative, copied, snapshot)
             return size
         finally:
             os.close(copied)
@@ -1306,6 +1450,37 @@ def _record_fds(root_fd, prefix, manifest, skip_root=()):
             os.close(child)
 
 
+def _require_current_size(plan):
+    if len(plan["members"]) > MAX_SOURCE_CLAIMS:
+        raise CutoverError(["An oversized saved plan permits only cancellation, rollback or restore"])
+
+
+def _recovery_journal(plan, current):
+    record = journal_codec.decode(current["data"]["journal"])
+    if len(plan["members"]) > MAX_SOURCE_CLAIMS:
+        # Older offline plans could exceed the dashboard limit. Never let
+        # recovery create a run or attach an unrelated plan to its journal.
+        by_source = {m["sourceClaim"]: m for m in plan["members"]}
+        rows = record.get("members")
+        mismatch = "Saved journal does not match the original oversized plan"
+        if (not _meta(current).get("uid") or type(record.get("generation")) is not int
+                or any(record.get(key) != plan[key] for key in ("contract", "namespace", "runId", "fidelity"))
+                or not isinstance(rows, dict) or rows.keys() != by_source.keys()):
+            raise CutoverError([mismatch])
+        for name, row in rows.items():
+            planned = by_source[name]
+            if not isinstance(row, dict) or any(row.get(key) != planned[key]
+                    for key in ("sourceClaim", "destinationClaim", "targetStorageClass")):
+                raise CutoverError([mismatch])
+            for side in ("source", "destination"):
+                pins = (planned.get("expected") or {}).get(side, {})
+                for suffix, pin in (("Pv", planned.get(side + "Pv")), ("Uid", pins.get("claimUid")),
+                                    ("PvUid", pins.get("pvUid"))):
+                    if pin and side + suffix in row and row[side + suffix] != pin:
+                        raise CutoverError([mismatch])
+    return record
+
+
 # Journal entries follow the application-facing name through deletion and recreation. The
 # UIDs distinguish the two incarnations of that name during recovery.
 def blank_journal(plan, writer_uid):
@@ -1325,6 +1500,9 @@ def blank_journal(plan, writer_uid):
         "fidelity": plan["fidelity"],
         "quiesce": plan["quiesce"],
         "writerPodUid": writer_uid,
+        **{key: True for key in ("runFileAccess", "runDeviceAccess", "runVolumeInventory") if plan.get(key)},
+        **({"namespaceUid": plan["namespaceUid"]} if any(plan.get(key) for key in
+            ("runFileAccess", "runDeviceAccess", "runVolumeInventory")) else {}),
         **({"linkAware": True} if plan.get("linkAware") else {}),
         **{k: plan[k] for k in ("unixNfs", "unixModeOnly", "unixPosixAcl", "nativeNfs4Acl") if k in plan},
         **({"scheduleKind": "final" if plan["warm"] else "offline"}
@@ -1383,6 +1561,10 @@ def helper_command(member, plan, binding=None, *, startup_recovery=None, raw_rec
                 command.extend(["--file-attempt", worker_loss.attempt_id(member)])
         if plan.get("stateClaim"):
             command.extend(["--state", "/run-state/owned/" + member["sourceClaim"]])
+            if (member.get("preparedStateUid") and plan.get("warm") and startup_recovery is True
+                    and member.get("copyPass") == "final-quiesced" and plan["fidelity"] == "posix"
+                    and not plan.get("fileOwners") and not plan.get("unixNfs") and not plan.get("cloneSeed")):
+                command.append("--require-prepared-state")
     else:
         command.extend(["--source", "/dev/source", "--destination", "/dev/dest", "--bytes", str(member["bytes"])])
         if raw_recovery is None:
@@ -1470,11 +1652,15 @@ def helper_pod(namespace, run_id, member, plan, token, *, startup_recovery=None,
             {"name": "source", "mountPath": "/src", "readOnly": True},
             {"name": "destination", "mountPath": "/dst"},
         ]
-        if plan.get("linkAware"):
+        reuse = "--require-prepared-state" in container["command"]
+        if plan.get("linkAware") or reuse:
+            # Never let imports or temporary-file probes use a prepared
+            # member directory before the lease and identity checks.
             container["volumeMounts"].append({"name":"index","mountPath":"/tmp"})
             volumes.append({"name":"index","emptyDir":{"sizeLimit":"16Gi"}})
         if plan.get("stateClaim"):
-            container["env"] = [{"name": "TMPDIR", "value": "/tmp" if plan.get("linkAware") else "/run-state/owned/" + member["sourceClaim"]}]
+            scratch = "/tmp" if reuse or plan.get("linkAware") else "/run-state/owned/" + member["sourceClaim"]
+            container["env"] = [{"name": "TMPDIR", "value": scratch}]
             if "scanScratchBytes" in plan:
                 container["env"].append({"name":"K8ATOR_SCAN_SCRATCH_BYTES", "value":str(plan["scanScratchBytes"])})
             container["volumeMounts"].append({"name": "run-state", "mountPath": "/run-state"})
@@ -1525,7 +1711,7 @@ def helper_pod(namespace, run_id, member, plan, token, *, startup_recovery=None,
             volumes[0]["persistentVolumeClaim"].pop("readOnly")
     if plan.get("copyNode"):
         spec["nodeSelector"] = {"kubernetes.io/hostname": plan["copyNode"]}
-    if init_containers:
+    if init_containers and "--require-prepared-state" not in container["command"]:
         spec["initContainers"] = init_containers
     if "--await-mount" in spec["containers"][0]["command"]:
         spec["volumes"].append(block_ready.GATE_VOLUME)
@@ -1533,6 +1719,8 @@ def helper_pod(namespace, run_id, member, plan, token, *, startup_recovery=None,
     if mode == "Filesystem" and plan.get("fileOwners") is True:
         from .worker_policy import configure_files
         configure_files(spec)
+        from .run_access import label_policy
+        label_policy(spec, plan)
         group = plan.get("restartGroups", {}).get(member["sourceClaim"])
         if group is not None:
             spec["containers"][0].setdefault("env", []).append(
@@ -1603,7 +1791,8 @@ def helper_trust_reasons(pod, requested=None):
 
 
 def bulk_inventory_enabled(plan):
-    return len(plan["members"]) >= 16 and os.environ.get("K8ATOR_BULK_PV_INVENTORY") == "1"
+    return len(plan["members"]) >= 16 and (
+        os.environ.get("K8ATOR_BULK_PV_INVENTORY") == "1" or plan.get("runVolumeInventory") is True)
 
 
 def _raw_wait_plan(plan):
@@ -1622,7 +1811,7 @@ def render_bundle(plan, *, saved=False):
     pool = copy_pool.pool_id()
     if pool and not saved:
         plan = dict(plan, copyPool=pool)
-    plan = normalize_plan(plan)
+    plan = normalize_plan(plan, saved=saved)
     # Resolve the scratch claim before computing recovery access or serializing the plan.
     if any(member.get("volumeMode") != "Block" for member in plan["members"]):
         state_claim = plan.get("stateClaim") or hashed_name("k8ator-rst", plan["runId"], "run-state", plan["namespace"], plan["runId"])
@@ -1740,6 +1929,8 @@ def render_bundle(plan, *, saved=False):
         "metadata": {"name": plan_name, "namespace": namespace, "labels": {RUN_LABEL: plan["runId"]}},
         "data": {"plan.json": json.dumps(plan, indent=2, sort_keys=True)},
     }
+    if any(plan.get(key) for key in ("runFileAccess", "runDeviceAccess", "runVolumeInventory")):
+        plan_map["immutable"] = True
     job = {
         "apiVersion": "batch/v1", "kind": "Job",
         "metadata": {"name": role, "namespace": namespace, "labels": {RUN_LABEL: plan["runId"]}},
@@ -1770,6 +1961,20 @@ def render_bundle(plan, *, saved=False):
     }
     if plan.get("groupSnapshot"):
         group_snapshot.rules(plan, rules, cluster["rules"])
+    from .run_access import shared_policy
+    shared_policy(job["spec"]["template"]["spec"], plan)
+    if plan.get("runVolumeInventory"):
+        subject = coordinator_account(plan)
+        account["metadata"]["name"] = subject
+        for grant in (binding, cluster_binding):
+            grant["subjects"][0]["name"] = subject
+        job["spec"]["template"]["spec"]["serviceAccountName"] = subject
+        # A same-named replacement namespace must never inherit this grant.
+        # Namespaces are cluster-scoped, so both RBAC objects can have this
+        # owner. Deleting only the run Job does not retire the run credentials.
+        for grant in (cluster, cluster_binding):
+            grant["metadata"]["ownerReferences"] = [
+                dict(apiVersion="v1", kind="Namespace", name=namespace, uid=plan["namespaceUid"])]
     if bulk_inventory_enabled(plan):
         cluster["rules"].append(dict(apiGroups=[""], resources=["persistentvolumes"], verbs=["list"]))
         job["spec"]["template"]["spec"]["containers"][0]["env"].append(dict(name="K8ATOR_BULK_PV_INVENTORY", value="1"))
@@ -1780,6 +1985,10 @@ def render_bundle(plan, *, saved=False):
         plan_map["immutable"] = True
     docs = [account, role_obj, binding, cluster, cluster_binding, plan_map]
     job["metadata"]["annotations"] = {"k8ator.example/plan-sha256": hashlib.sha256(plan_map["data"]["plan.json"].encode()).hexdigest()}
+    if any(plan.get(key) for key in ("runFileAccess", "runDeviceAccess", "runVolumeInventory")):
+        # Finished Jobs have a TTL. Keep the approval hash on the run's
+        # controller-created ClusterRole, beyond the namespace's write scope.
+        cluster["metadata"]["annotations"] = dict(job["metadata"]["annotations"])
     docs.append(job)
     return docs
 
@@ -1883,12 +2092,13 @@ def reservation_decision(pv, staging_uid, rebuilt_uid):
     raise CutoverError([f"PV is reserved by {uid}; not replacing it"])
 
 
-def run_copy_queue(names, limit, copy_steps, sleep, adjust=None, gate=None, *, pace_refill=None):
+def run_copy_queue(names, limit, copy_steps, sleep, adjust=None, gate=None, *, pace_refill=None, responsive=False, startup_pacer=None):
     """Run bounded helper polls on one journal owner and drain issued work on failure."""
     pending = deque(names)
     active = []
     failure = None
     delays = poll_delays()
+    startup_until = 0
     while True:
         polled = len(active)
         started = time.monotonic()
@@ -1897,6 +2107,8 @@ def run_copy_queue(names, limit, copy_steps, sleep, adjust=None, gate=None, *, p
                 next(steps)
             except StopIteration:
                 active.remove(steps)
+                if startup_pacer and not failure:
+                    startup_pacer.verified()
             except Exception as error:
                 failure = failure or error
                 active.remove(steps)
@@ -1909,6 +2121,8 @@ def run_copy_queue(names, limit, copy_steps, sleep, adjust=None, gate=None, *, p
             # Issuing one helper can encounter pressure before the next poll.
             if gate and len(active) >= gate():
                 break
+            if startup_pacer and startup_pacer.defer(len(active)):
+                break
             name = pending.popleft()
             steps = copy_steps(name)
             try:
@@ -1919,6 +2133,8 @@ def run_copy_queue(names, limit, copy_steps, sleep, adjust=None, gate=None, *, p
                 failure = error
                 break
             active.append(steps)
+            if startup_pacer:
+                startup_pacer.launched()
         if not active:
             if failure:
                 raise failure
@@ -1929,8 +2145,45 @@ def run_copy_queue(names, limit, copy_steps, sleep, adjust=None, gate=None, *, p
         # time spent admitting replacements, never speed up idle polls or drains.
         if (refill_at is not None and len(active) > survivors and delay > 1
                 and not failure and pace_refill()):
-            delay = max(1, delay - (time.monotonic() - refill_at))
-        sleep(delay)
+            if responsive:
+                # On an urgent bulk pass a full poll + dispatch often already
+                # costs a second. Give that work credit once, on turnover only.
+                delay = max(.1, 1 - (time.monotonic() - started))
+            else:
+                delay = max(1, delay - (time.monotonic() - refill_at))
+        # Do not make a new short-lived helper pay the full idle delay
+        # at both startup and completion. Bound the faster cadence to the
+        # first six seconds after an admission and only while work is queued.
+        # An idle grant wait, pressure signal or drain uses ordinary backoff.
+        if responsive and active and pending and not failure:
+            now = time.monotonic()
+            if len(active) > survivors:
+                startup_until = now + 6
+            if delay > .5 and now < startup_until and pace_refill and pace_refill():
+                # At most two polls per second while a new worker may be
+                # waiting for a permit. Count API time as part of the period.
+                # A slow mount must not maintain the fast cadence indefinitely.
+                cadence = .5 if now < startup_until - 3 else 1.1
+                delay = min(delay, max(.25, cadence - (now-started)))
+            if (startup_pacer and startup_pacer.follow_exit() and delay > .75
+                    and pace_refill and pace_refill()):
+                # A terminal container may still belong to a Running Pod.
+                # Poll once sooner, never release it from this hint.
+                delay = .75
+        _queue_sleep(sleep, delay)
+
+
+@timing.measure("queueSleep")
+def _queue_sleep(sleep, delay):
+    sleep(delay)
+
+
+# A ready slot can request a journal barrier without handing off any live
+# Kubernetes observation. Only the synchronous scheduler consumes this token.
+_CreateIntent = namedtuple("_CreateIntent", "name")
+# A successful DELETE only queues an observation. This token never proves
+# that the original UID left the cluster and never survives coordinator loss.
+_ReleaseCheck = namedtuple("_ReleaseCheck", "name role step deadline")
 
 
 class GroupEngine:
@@ -1944,9 +2197,9 @@ class GroupEngine:
     def journal_namespace(self):
         return self.namespace
 
-    def __init__(self, api, plan, writer_uid, sleep=time.sleep, now=time.monotonic, adopt_wait=180, idle_wait=180, pause_wait=3600):
+    def __init__(self, api, plan, writer_uid, sleep=time.sleep, now=time.monotonic, adopt_wait=180, idle_wait=180, pause_wait=3600, *, recovery_only=False):
         self.api = api
-        self.plan = normalize_plan(plan, frozen_nfs=self.frozen_nfs, frozen_smb=self.frozen_smb)
+        self.plan = normalize_plan(plan, frozen_nfs=self.frozen_nfs, frozen_smb=self.frozen_smb, saved=recovery_only)
         from . import raw_observer
         self.raw_plan_digest = raw_observer.digest(self.plan) if self.plan["fidelity"] == "block" else None
         self.members_by_source = {item["sourceClaim"]: item for item in self.plan["members"]}
@@ -1984,13 +2237,16 @@ class GroupEngine:
             return {}
         return journal_codec.decode(raw).get("members") or {}
 
-    def _bulk_overlap_allowed(self):
+    def _bulk_overlap_allowed(self, *, named=False):
         stats = (self.journal or {}).get("transferStats") or {}
-        return (self.plan.get("parallelCopies", 1) != 1 and not self.pressure.holding()
+        # Automatic storage placement can choose a single copy on a
+        # shared device. Independent control-plane reads still have a pool.
+        parallel = self.plan.get("parallelCopies", 1) != 1 or (named and hasattr(self, "_copy_capacity"))
+        return (parallel and not self.pressure.holding()
                 and not any((stats.get(key) or {}).get("holding") for key in ("copyPressure", "switchPressure")))
 
     @contextlib.contextmanager
-    def _validation_view(self, *, claims=False):
+    def _validation_view(self, *, claims=False, guard=False):
         """One read-only admission check. Never reuse a view across writes or polls."""
         if not self.api or getattr(self, "_view", None) is not None:
             yield
@@ -2014,7 +2270,15 @@ class GroupEngine:
             if None not in names:
                 inventories["pv"] = ("/api/v1/persistentvolumes", names)
         if len(inventories) == 2 and isinstance(self.api, Api) and self._bulk_overlap_allowed():
-            view.update(self.api.validation_batch(inventories))
+            if guard and self.plan.get("runVolumeInventory"):
+                # Read only the controller lists in parallel with this
+                # attempt's PVC and PV checks. A controller may create
+                # a Pod. Always list Pods separately after checking locks.
+                paths = [path for path, kind in self._workload_queries() if kind != "Pod"]
+                volumes, controllers = self.api.guard_batch(inventories, paths)
+                view.update(volumes, controllers=controllers)
+            else:
+                view.update(self.api.validation_batch(inventories))
         else:
             for kind, spec in inventories.items():
                 view[kind] = self.api.validation_list(*spec)
@@ -2050,7 +2314,10 @@ class GroupEngine:
                 if live != wanted:
                     raise CutoverError(["post-swap original-name PVC or target PV does not match the journal; refusing to write"])
                 if recorded.get("prebind") and recorded.get("step") != "rebound":
-                    self._check_prebind(recorded, claim)
+                    target, state = self._check_prebind(recorded, claim)
+                    if (state == "pinned" and (target.get("status") or {}).get("phase") == "Bound"
+                            and (claim.get("status") or {}).get("phase") == "Bound"):
+                        self._wake_binder(member["sourceClaim"])
                     continue
                 if member["sourceClaim"] in getattr(self, "_binding_waits", {}):
                     ref = (pv.get("spec") or {}).get("claimRef") or {}
@@ -2074,7 +2341,9 @@ class GroupEngine:
                     raise CutoverError(["original claim is still present after release; refusing to write"])
                 destination = self.pvc(member["destinationClaim"])
                 if recorded.get("prebind") and destination is None:
-                    self._check_prebind(recorded, claim)
+                    _, state = self._check_prebind(recorded, claim)
+                    if state == "ready" and recorded.get("intent") == "prebind":
+                        self._wake_binder(member["sourceClaim"])
                     continue
                 if recorded.get("prebind"):
                     self._confirmed_tombstone(recorded)
@@ -2110,15 +2379,58 @@ class GroupEngine:
                     except ValueError as error:
                         raise CutoverError([str(error)]) from error
 
+    def _settled_executor_record(self):
+        """Wait without writing while a terminating predecessor can still switch claims.
+
+        Kubernetes can start a replacement before the previous Pod exits. A PVC/PV
+        inventory taken during that interval can legitimately predate the next
+        journal generation. Never compare such a view, release helpers or take
+        ownership on the strength of a deletion timestamp. Adoption still checks
+        attachments, helpers, the writer and the journal CAS separately.
+        """
+        first = self.read_config()
+        if first is None:
+            return None
+        generation, previous = self._journal_identity(first)
+        if previous == self.writer_uid:
+            return first
+        if not previous or not _meta(first).get("uid") or type(generation) is not int:
+            raise CutoverError(["Cannot establish the prior executor and journal identity"])
+        deadline = self.now() + self.adopt_wait
+        while True:
+            pod = self.find_pod(previous)
+            if pod is None or (pod.get("status") or {}).get("phase") in {"Failed", "Succeeded"}:
+                break
+            if self.now() >= deadline:
+                raise CutoverError(["previous writer is not proven terminated; refusing to compare live bindings"])
+            self.sleep(min(2, max(0, deadline - self.now())))
+        latest = self.read_config()
+        if latest is None or _meta(latest).get("uid") != _meta(first)["uid"]:
+            raise CutoverError(["The migration journal was replaced while waiting for the previous writer"])
+        new_generation, writer = self._journal_identity(latest)
+        if (writer != previous or type(new_generation) is not int or new_generation < generation
+                or (generation == new_generation and first["data"]["journal"] != latest["data"]["journal"])):
+            raise CutoverError(["Journal history or writer identity changed while waiting; refusing to adopt"])
+        return latest
+
     # On re-entry decide whether this process may write before starting another pass. An
     # approved raw worker may still be writing after the coordinator that launched it has
     # exited.
     def run(self):
+        _require_current_size(self.plan)
+        current = self._settled_executor_record()
         self._require_expected()
-        current = self.read_config()
         if current:
             recorded = journal_codec.decode(current["data"]["journal"])
             from . import raw_observer
+            # Cancel wins through the control CAS. A coordinator replacement
+            # must finish releasing this run, never restart copying or switch.
+            if self._seed_cancel_requested(current, recorded):
+                if not recorded.get("cancelled"):
+                    self.rollback(cancel=True, waiting=True)
+                else:
+                    self.journal = recorded
+                return self.result()
             # An interrupted coordinator may leave an approved copy running. Resolve that
             # attempt before evaluating any ordinary restart path.
             if raw_observer.active(recorded) and (recorded.get("rawOrigin") or recorded.get("rawObserver")):
@@ -2147,7 +2459,13 @@ class GroupEngine:
         if reasons:
             raise CutoverError(reasons)
         self._require_expected()
-        self.adopt_writer()
+        # Bind adoption to the record that was validated. Control-only updates
+        # may advance resourceVersion without changing the execution journal.
+        self._executor_record = current
+        try:
+            self.adopt_writer()
+        finally:
+            del self._executor_record
         mount_wait.refuse_replay(self.journal)
         if self.journal.get("phase") in ("aborting", "aborted", "complete"):
             raise CutoverError(["Another worker finished this run while the executor was waiting"])
@@ -2166,6 +2484,8 @@ class GroupEngine:
             self._require_expected()
             self.acquire_locks()
             self._require_expected()
+            from .destination_access import before_stop
+            before_stop(self)
             if self.plan.get("cloneSeed") and not self.journal.get("finalRequested"):
                 clone_seed.preflight(self)
             if self.plan.get("observedOwners"):
@@ -2186,6 +2506,8 @@ class GroupEngine:
                     raise CutoverError([f"refusing to quiesce; {blocked}"])
             if self.plan.get("warm"):
                 self.run_staged_group()
+                if self.journal.get("phase") == "aborted":
+                    return self.result()
             else:
                 self.quiesce_and_wait()
                 self._require_expected()
@@ -2344,6 +2666,7 @@ class GroupEngine:
         expected = journal.get("generation")
         for attempt in range(5):
             current = prior if prior and not attempt else self.read_config()
+            self._check_executor_record(current)
             if current is None:
                 if expected not in {None, 0}:
                     raise CutoverError(["journal disappeared; refusing to recreate it"])
@@ -2395,14 +2718,29 @@ class GroupEngine:
             data["control"] = self._preserved_control
         return {"apiVersion": "v1", "kind": "ConfigMap", "metadata": metadata, "data": data}
 
+    def _check_executor_record(self, current):
+        if not hasattr(self, "_executor_record"):
+            return
+        checked = self._executor_record
+        if ((current is None) != (checked is None) or current is not None and (
+                _meta(current).get("uid") != _meta(checked).get("uid")
+                or current["data"]["journal"] != checked["data"]["journal"])):
+            raise CutoverError(["The verified executor journal changed before adoption"])
+
     def adopt_writer(self, *, restoring=False):
         current = self.read_config()
+        self._check_executor_record(current)
         if current is None:
+            _require_current_size(self.plan)
             if self.plan.get("notBefore"):
                 self._preserved_control = json.dumps({"notBefore": self.plan["notBefore"], "n": 0})
             self.journal = self.save_journal(blank_journal(self.plan, self.writer_uid))
             return
-        stored = journal_codec.decode(current["data"]["journal"])
+        stored = _recovery_journal(self.plan, current)
+        for key in ("runFileAccess", "runDeviceAccess", "runVolumeInventory"):
+            if (self.plan.get(key) != stored.get(key)
+                    or self.plan.get(key) and self.plan["namespaceUid"] != stored.get("namespaceUid")):
+                raise CutoverError(["Volume access approval changed since the original run"])
         if (self.plan.get("unixNfs") != stored.get("unixNfs") or
                 self.plan.get("unixNfs") and any(self.plan.get(k) != stored.get(k)
                                                  for k in ("linkAware", "unixModeOnly", "unixPosixAcl", "nativeNfs4Acl"))):
@@ -2624,11 +2962,12 @@ class GroupEngine:
             ownership.check_hold(self)
             # Use one fresh validation view per attempt. A delayed poll must also
             # re-check both claim identities, even if the PV locks still match.
-            with self._validation_view(claims=True):
+            with self._validation_view(claims=True, guard=True):
                 self._require_expected()
                 self.assert_writer()
                 self.assert_locks()
-            reasons = workload_blockers(self.claim_names(), self.list_objects(), self.plan, "write", self.helper_uids())
+                objects = self.list_objects()
+            reasons = workload_blockers(self.claim_names(), objects, self.plan, "write", self.helper_uids())
             blocking = [reason for reason in reasons if "still consumes" not in reason and "replicas are" not in reason]
             if blocking:
                 raise CutoverError(blocking)
@@ -2789,7 +3128,7 @@ class GroupEngine:
                 if self._adopt_lost_create(source_name, source):
                     continue
                 raise CutoverError([f"source claim {source_name} belongs to a different UID; refusing the ownership conflict"])
-            reasons = access_reasons(source, frozen_nfs=self.frozen_nfs or self.frozen_smb, unix_shared=self.plan.get("unixNfs") in ("both", "shared"))
+            reasons = access_reasons(source, frozen_nfs=self.frozen_nfs or self.frozen_smb, unix_shared=self.plan.get("unixNfs") in unix_nfs.TWO_EXPORTS)
             if reasons:
                 raise CutoverError(reasons)
             mode = source["spec"].get("volumeMode") or "Filesystem"
@@ -2835,6 +3174,7 @@ class GroupEngine:
         self.journal = self.save_journal(self.journal)
 
     def reserve_staging(self):
+        _require_current_size(self.plan)
         member, = self.plan["members"]
         if member["destinationBinding"] != "available-pv" or not member.get("sourceIdentity"):
             raise CutoverError(["a reservation-only Job requires pinned source and destination identities"])
@@ -2893,7 +3233,7 @@ class GroupEngine:
             problems.append("manual PV does not provide the source claim access modes")
         if parse_quantity(pv["spec"]["capacity"]["storage"]) < parse_quantity(candidate["spec"]["resources"]["requests"]["storage"]):
             problems.append("manual PV is smaller than the requested staging capacity")
-        problems.extend(access_reasons(source, frozen_nfs=self.frozen_nfs or self.frozen_smb, unix_shared=self.plan.get("unixNfs") in ("both", "shared")))
+        problems.extend(access_reasons(source, frozen_nfs=self.frozen_nfs or self.frozen_smb, unix_shared=self.plan.get("unixNfs") in unix_nfs.TWO_EXPORTS))
         problems.extend(pair_problems(source_pv, pv, source, candidate, self.plan["fidelity"], split_local_block=self.split_local_block, split_local_files=self.split_local_files, unix_nfs=self.plan.get("unixNfs")))
         if problems:
             raise CutoverError(problems)
@@ -3054,7 +3394,7 @@ class GroupEngine:
             "destinationClassification": dest_info.get("classification"),
             "destinationEvidence": dest_info.get("evidence"),
             "externalWriters": external_writer_status(source_pv),
-            "sourceAccess": source_access_qualification(source_pv, frozen_nfs=self.frozen_nfs, frozen_smb=self.frozen_smb, unix_shared=self.plan.get("unixNfs") in ("both", "shared")),
+            "sourceAccess": source_access_qualification(source_pv, frozen_nfs=self.frozen_nfs, frozen_smb=self.frozen_smb, unix_shared=self.plan.get("unixNfs") in unix_nfs.TWO_EXPORTS),
             "mountIdentityRequired": mount_identity_required(source_pv, dest_pv),
             "volumeMode": source["spec"].get("volumeMode") or "Filesystem",
             "storage": source["spec"]["resources"]["requests"]["storage"],
@@ -3321,6 +3661,8 @@ class GroupEngine:
                 self.start_stage_pass("initial", 0)
             self.online_pass()
             self.wait_for_warm_control()
+            if self.journal.get("phase") == "aborted":
+                return
         try:
             self._require_expected()
         except CutoverError:
@@ -3349,6 +3691,17 @@ class GroupEngine:
                     if _meta(pod).get("uid") != member["helperUid"] or self.now() >= deadline:
                         raise CutoverError(["the prior helper has not released its name"])
                     self.sleep(1)
+            state = self.journal.get("stateClaimIdentity") or {}
+            member.pop("preparedStateUid", None)
+            if (kind == "final-quiesced" and member.get("copyPass") in {"initial", "warm"}
+                    and member.get("step") == "copied" and member.get("digest")
+                    and member.get("helperUid") and member["helperUid"] == member.get("writePermit")
+                    and self.plan.get("warm") and not self.plan.get("fileOwners")
+                    and not self.plan.get("unixNfs") and not self.plan.get("cloneSeed")
+                    and self.plan["fidelity"] == "posix" and member.get("volumeMode") == "Filesystem"
+                    and self.journal.get("filesystemStartupRecovery") is True
+                    and state.get("uid") and state.get("token") and state.get("name") == self.plan.get("stateClaim")):
+                member["preparedStateUid"] = state["uid"]
             for key in ("helperUid", "helperToken", "writePermit", "receiptBinding", "digest", "digestFormat", "mtimeDigest", "finalPass"):
                 member.pop(key, None)
             nvme_transfer.retire_pass(member)
@@ -3427,6 +3780,9 @@ class GroupEngine:
                 control = json.loads((current.get("data") or {}).get("control") or "{}")
                 action = control.get("action")
                 number = int(control.get("n") or 0)
+                if action == "cancel":
+                    self.rollback(cancel=True, waiting=True)
+                    return
                 if action == "finalize" or (
                         number == self.journal["refreshNumber"]
                         and self.claim_scheduled_start(current, control, "finalize")):
@@ -3468,9 +3824,17 @@ class GroupEngine:
             if (member.get("copyRecovery") or {}).get("waiting"):
                 return self.before_write(detach_wait=self.idle_wait)
             return self.before_write()
-        self._require_expected()
+        # Read each pinned PV once for both identity and lock ownership.
+        # Placement uses the very same PVC/PV observations. The context ends
+        # before the caller can save intent, yield or create a helper.
+        with self._validation_view(claims=True):
+            self._require_expected()
+            self.assert_writer()
+            self.assert_locks()
+            self._online_placement()
         self.assert_writer()
-        self.assert_locks()
+
+    def _online_placement(self):
         destinations = {member["destinationClaim"] for member in self.plan["members"]}
         if self.plan.get("cloneSeed"):
             destinations.update(clone_seed.name_for(self.plan, m["sourceClaim"]) for m in self.plan["members"])
@@ -3498,7 +3862,7 @@ class GroupEngine:
                     blockers.append(f"{member['sourceClaim']} now has a writable CSI mount. Review temporary copies or use one pass.")
             nodes = {(pod.get("spec") or {}).get("nodeName") for pod in consumers}
             access = (source or {}).get("spec", {}).get("accessModes")
-            if self.plan.get("unixNfs") in ("both", "shared") and access == ["ReadWriteMany"]:
+            if self.plan.get("unixNfs") in unix_nfs.TWO_EXPORTS and access == ["ReadWriteMany"]:
                 member.pop("warmNode", None)
                 member.pop("sharePublication", None)
                 continue
@@ -3636,6 +4000,8 @@ class GroupEngine:
                 # The controller ramps the shared path. Keep local pressure
                 # checks active even for a manually selected maximum.
                 window.limit = limit
+            pacer = None
+
             def admission():
                 width = gate()
                 if not share:
@@ -3645,7 +4011,12 @@ class GroupEngine:
                 left = sum(not v.get("digest") for v in rows)
                 if not left:
                     return width  # Only reconcile finished rows, no new helper.
-                granted = share.limit(width, active, left, window.reason == "waiting for progress")
+                if pacer:
+                    # Ask for less capacity during a startup burst. Outstanding
+                    # UIDs remain charged until ordinary receipt verification.
+                    live = {v["helperUid"] for v in rows if v.get("step") == "copying" and v.get("helperUid")}
+                    width = pacer.constrain(width, live)
+                granted = share.limit(width, active, left, window.stalled)
                 self.journal["transferStats"]["limit"] = granted
                 return granted
 
@@ -3716,7 +4087,30 @@ class GroupEngine:
                     overlap = (len(names) >= 16 and self.plan["fidelity"] == "posix" or
                                self.plan["fidelity"] == "block" and self.plan.get("automaticRequests"))
                     pace = self._bulk_overlap_allowed if overlap else None
-                    run_copy_queue(names, limit, queued_copy, self.sleep, adjust, admit, pace_refill=pace)
+                    responsive = (overlap and self.plan["fidelity"] == "posix"
+                                  and self.journal.get("finalRequested") is True and pooled)
+                    if responsive:
+                        def pace():
+                            if window.stalled or not self._bulk_overlap_allowed() or share.count <= 0:
+                                return False
+                            if pacer:
+                                return pacer.can_poll(share.reason)
+                            return share.reason not in ("stall", "api", "slower", "waiting")
+                    # Resume every issued worker before pacing fresh admissions.
+                    # This observation belongs to the current coordinator only.
+                    if responsive and not replay and "copyLimit" not in self.plan:
+                        pacer = copy_control.StartupPacer(self.now)
+                    self._startup_pacer = pacer
+                    try:
+                        run_copy_queue(names, limit, queued_copy, self.sleep, adjust, admit,
+                                       pace_refill=pace, responsive=responsive, startup_pacer=pacer)
+                    finally:
+                        self._startup_pacer = None
+                        if pacer:
+                            self.journal["transferStats"].update(delayedStarts=len(pacer.delayed),
+                                                                  deferredBursts=pacer.deferred,
+                                                                  startupBacklogs=pacer.backlogs,
+                                                                  peakStartupWait=pacer.peak_waiting)
             except Exception:
                 self.assert_writer()
                 self.journal.update(phase="copy-blocked", reopenAuthorized=False)
@@ -3786,13 +4180,25 @@ class GroupEngine:
         self.check_copy_placement(member)
         if not self.plan["confirmOverwriteDestination"]:
             raise CutoverError(["copying requires confirmOverwriteDestination"])
+        # A new pinned filesystem helper has no prior writer to adopt.
+        # _helper_steps immediately saves intent, token and live binding
+        # together before the first Pod operation. A crash before that save
+        # leaves a pending claim with no helper, and a crash after it leaves
+        # the full recovery record. Keep the separate barrier on replay.
+        combined = (member.get("step") == "pending" and member.get("volumeMode") == "Filesystem"
+                    and self.plan["fidelity"] == "posix" and self.members_by_source[name].get("expected")
+                    and not any(member.get(k) for k in ("helperUid", "helperToken", "writePermit",
+                        "receiptBinding", "intent", "fileMountRetry", "copyRecovery", "copyMounts",
+                        "workerFailover", "stageRetry", "copyPlacement", "sourceHoldUid"))
+                    and not self.plan.get("cloneSeed"))
         member["intent"] = "copy"
         member["total"] = self.capacity_bytes(member["sourceClaim"])
         member["done"] = 0
         member["step"] = "copying"
         self.journal["phase"] = "copying"
-        self.journal = self.save_journal(self.journal)
-        self.check_copy_placement(member)
+        if not combined:
+            self.journal = self.save_journal(self.journal)
+            self.check_copy_placement(member)
         report = yield from self.helper_steps(self.journal["members"][name])
         yield from self.accept_copy(name, report)
 
@@ -3804,6 +4210,8 @@ class GroupEngine:
             if clone_seed.active(self.plan, member):
                 clone_seed.check(self, member)
             checked = []
+            if stage == "initial" and report.get("onlineReconciliations") == 1:
+                member["onlineReconciliations"] = 1
             if (report.get("pass") != stage or report.get("cutoverEligible") is not False or not report.get("sha256")
                     or any(report.get(key) != binding.get(key) for key in ("runId", "generation", "namespace", "source", "destination", "clusterUid", "namespaceUid"))):
                 checked.append("staging receipt does not match the issued pass and mounted volumes")
@@ -3879,7 +4287,59 @@ class GroupEngine:
                 if retiring:
                     self._retiring_helpers.pop(name, None)
 
+    @contextlib.contextmanager
+    def _pair_view(self, member, *, after_ack=False):
+        """One bounded set of independent GETs for a single pinned pair.
+
+        Always drain all readers. The view must end before any write, journal
+        update, iterator yield, new poll, or plan-wide validation. In particular
+        a completed guard is never a cache for the subsequent DELETE.
+        """
+        if (not self.plan.get("runVolumeInventory") or not isinstance(self.api, Api)
+                or getattr(self, "_view", None) is not None or not self._bulk_overlap_allowed(named=True)):
+            yield
+            return
+        names = [member[k] for k in ("sourceClaim","destinationClaim","sourcePv","destinationPv")]
+        paths = [f"/api/v1/namespaces/{q(self.namespace)}/persistentvolumeclaims/{q(n)}" for n in names[:2]]
+        paths += ["/api/v1/persistentvolumes/" + q(n) for n in names[2:]]
+        if after_ack:
+            # The exact destination PV has just acknowledged the reservation.
+            # Only the two claim names and retained source are still needed.
+            names.pop()
+            paths.pop()
+        rows = self.api.read_batch(paths)
+        if len(rows) != len(names) or any(row is not None and _meta(row).get("name") != n
+                                 for n, row in zip(names, rows)):
+            raise CutoverError(["Inconsistent volume pair identities"])
+        self._view = {"pvc":dict(zip(names[:2],rows[:2])), "pv":dict(zip(names[2:],rows[2:]))}
+        try:
+            yield
+        finally:
+            self._view = None
+
+    def _confirm_prepared_state(self, member):
+        state = self.journal.get("stateClaimIdentity") or {}
+        if (state.get("uid") != member["preparedStateUid"] or not state.get("token")
+                or not state.get("name") or state["name"] != self.plan.get("stateClaim")):
+            raise CutoverError(["the prepared run state changed before final copy"])
+        # Recheck the separate state PVC at launch and again before granting
+        # the Pod-specific permit. A name or directory alone proves nothing.
+        claim = self.api.get(f"/api/v1/namespaces/{q(self.namespace)}/persistentvolumeclaims/{q(state['name'])}")
+        meta = _meta(claim or {})
+        if (meta.get("uid") != state["uid"] or meta.get("name") != state["name"]
+                or meta.get("namespace") != self.namespace or meta.get("deletionTimestamp")
+                or (meta.get("annotations") or {}).get("k8ator.example/state-token") != state["token"]
+                or (claim.get("status") or {}).get("phase") != "Bound"
+                or not (claim.get("spec") or {}).get("volumeName")):
+            raise CutoverError(["the prepared run-state claim is no longer bound to its approved identity"])
+
     def live_binding(self, member):
+        if member.get("preparedStateUid"):
+            self._confirm_prepared_state(member)
+        with self._pair_view(member):
+            return self._binding_receipt(member)
+
+    def _binding_receipt(self, member):
         source = self.pvc(member["sourceClaim"])
         destination = self.pvc(member["destinationClaim"])
         source_pv = self.pv(member["sourcePv"])
@@ -4113,6 +4573,9 @@ class GroupEngine:
             if assigned and member.get("blockNode") and assigned != member["blockNode"]:
                 raise CutoverError(["The block copy was scheduled outside the selected worker"])
             phase = (current.get("status") or {}).get("phase") or ""
+            pacer = getattr(self, "_startup_pacer", None)
+            if pacer:
+                pacer.observe(member["helperUid"], current)
             if phase in {"Succeeded", "Failed"}:
                 # finish retires the live holder. Its exact UID is still needed
                 # if the worker reports a lost device before or during copying.
@@ -4200,7 +4663,19 @@ class GroupEngine:
     @timing.session
     @control_pressure.monitor
     def swap_all(self):
-        # Check every member before the first claim name is released.
+        # End the read-only inventory before the first handoff. Every write
+        # still runs its own guard and fetches fresh named deletion inputs.
+        bulk = (self.plan.get("runVolumeInventory") and len(self.plan["members"]) >= 16
+                and isinstance(self.api, Api) and self._bulk_overlap_allowed(named=True))
+        with self._validation_view(claims=True) if bulk else contextlib.nullcontext():
+            self._check_handoff_sources()
+        if self.plan.get("fidelity") == "block":
+            self._binding_ceiling = min(getattr(self, "_binding_ceiling", 1), auto_slots.raw_window(self))
+            if "transferStats" in self.journal:
+                self.journal["transferStats"]["bindingCeiling"] = self._binding_ceiling
+        self._switch_bindings()
+
+    def _check_handoff_sources(self):
         for member in self.journal["members"].values():
             if not _step_reached(member.get("step"), "source-released"):
                 source_pv = self.pv(member["sourcePv"])
@@ -4211,11 +4686,6 @@ class GroupEngine:
                 if not source or _meta(source).get("uid") != member["sourceUid"]:
                     raise CutoverError(["source PVC identity changed before claim handoff"])
                 check_source_metadata(source, member["sourceSnapshot"], source_pv, target_pv, member.get("pvMetadataDigest"))
-        if self.plan.get("fidelity") == "block":
-            self._binding_ceiling = min(getattr(self, "_binding_ceiling", 1), auto_slots.raw_window(self))
-            if "transferStats" in self.journal:
-                self.journal["transferStats"]["bindingCeiling"] = self._binding_ceiling
-        self._switch_bindings()
 
     def _switch_bindings(self):
         if not self.plan.get("copyPool"):
@@ -4226,6 +4696,101 @@ class GroupEngine:
             self._bind_claims(share)
         finally:
             share.close()
+
+    def _bulk_intents(self):
+        return (self.named_prebinding and self.plan.get("fidelity") == "posix"
+                and self.plan.get("runVolumeInventory") is True and len(self.plan["members"]) >= 16)
+
+    def _pending_delete(self, name):
+        # A crash may leave a durable request with no DELETE yet. Such a
+        # source still competes for a fresh grant. Only an actual deletion
+        # (including a terminating UID) needs reconciliation ahead of peers.
+        row = self.journal["members"][name]
+        claim = self.pvc(name)
+        if claim is None:
+            self._confirmed_tombstone(row)
+            return True
+        if _meta(claim).get("uid") != row["sourceUid"]:
+            raise CutoverError(["The prepared source claim changed before handoff"])
+        return bool(_meta(claim).get("deletionTimestamp"))
+
+    @timing.measure("switch")
+    @timing.measure("intentBatch")
+    def _record_intents(self, names, *, create):
+        """Commit only write-ahead records in one ConfigMap compare-and-swap.
+
+        No physical operation uses this check. Keep the normal per-operation
+        guard, preconditions and independent result checkpoints. A failed
+        validation leaves no partially prepared set in the working journal.
+        """
+        self.before_write()
+        updates = {}
+        for name in names:
+            row = self.journal["members"][name]
+            if name in updates or row.get("rebuiltUid") or row.get("rebuiltIntent"):
+                raise CutoverError(["Unexpected duplicate handoff preparation"])
+            if create:
+                pv = self.pv(row["destinationPv"])
+                if (row["step"] != "source-released" or row.get("intent") != "prebind"
+                        or not row.get("prebind") or self._reservation_state(row, None, pv) != "ready"):
+                    raise CutoverError(["The name reservation changed before preparing the replacement"])
+                updates[name] = dict(intent="create-rebuilt", rebuiltIntent=self._creation_body(row, pv))
+            else:
+                if (row["step"] != "copied" or row.get("intent") == "delete-source"
+                        or not row.get("digest") or self._pending_delete(name)):
+                    raise CutoverError(["Original claim is no longer ready for handoff"])
+                updates[name] = dict(intent="delete-source")
+        for name, fields in updates.items():
+            self.journal["members"][name].update(fields)
+        self.journal = self.save_journal(self.journal, handoff=True)
+        for name, fields in updates.items():
+            if any(self.journal["members"][name].get(k) != v for k, v in fields.items()):
+                raise CutoverError(["Inconsistent handoff intent in the persisted journal"])
+
+    @timing.measure("releaseBatch")
+    def _record_releases(self, checks):
+        """Checkpoint only newly observed absences. Leave protected claims in flight.
+
+        Check every name before editing any member. Commit the acknowledgements
+        atomically, before any of these slots can advance. If the reply is lost,
+        takeover finds either the earlier delete intents or this single record.
+        No observation here authorizes the next DELETE, reservation or CREATE.
+        """
+        if len({c.name for c in checks}) != len(checks):
+            raise CutoverError(["Duplicate release checkpoint during handoff"])
+        missing = {}
+        for check in checks:
+            name, role, step, deadline = check
+            row = self.journal["members"][name]
+            if (role not in ("source", "destination")
+                    or row.get("intent") != "delete-" + role or step != role + "-released"
+                    or row.get("step") != ("copied" if role == "source" else "source-released")
+                    or role == "destination" and not row.get("prebind")
+                    or row.get("rebuiltUid") or row.get("rebuiltIntent")):
+                raise CutoverError(["Unexpected release checkpoint during handoff"])
+            if self._release_absent(name, role, deadline):
+                missing[name] = (role, step)
+        if not missing:
+            return
+        for name, (role, step) in missing.items():
+            self._mark_released(name, role, step)
+        self.journal = self.save_journal(self.journal, handoff=True)
+        for name, (role, _) in missing.items():
+            if not self._recorded_release(name, role):
+                raise CutoverError(["The persisted release checkpoint changed"])
+
+    def _recorded_release(self, name, role):
+        row = self.journal["members"][name]
+        return (row.get("prebind") is True and row.get("step") == "source-released"
+                and row.get("intent") == ("delete-destination" if role == "source" else "prebind"))
+
+    def _wake_binder(self, name):
+        # A sibling guard can see the binder respond before a sleeping poll
+        # is due. This is a one-turn wakeup, never authorization or evidence
+        # of completion. Do not retain any PV, PVC or resourceVersion here.
+        ready = getattr(self, "_binder_ready", None)
+        if ready is not None:
+            ready.add(name)
 
     def _bind_claims(self, share):
         members = self.journal["members"]
@@ -4239,12 +4804,22 @@ class GroupEngine:
         pooled_raw = share is not None and self.plan.get("fidelity") == "block"
         width = min(2, ceiling) if adaptive and not pooled_raw else ceiling
         confirmed = 0
+        # Even a successor reduced to one slot must reacquire a grant for a
+        # recorded delete that never started. Drain earlier mutations first.
+        combined = self._bulk_intents()
+        prepared = {n for n, m in members.items()
+                    if combined and m.get("step") == "copied" and m.get("intent") == "delete-source"
+                    and not self._pending_delete(n)}
+        replay = sorted(n for n, m in members.items() if n not in prepared
+                        and (m.get("step") != "copied" or m.get("intent") == "delete-source"))
+        fresh = sorted(set(members) - set(replay))
         if (width < 2 or self.plan.get("pauseBetweenClaims") or self.halt_after
                 or self.fixture_halt or not (self.plan.get("fidelity") == "posix"
                                             or adaptive and self.plan.get("fidelity") == "block")
                 or any(not m.get("expected") for m in self.plan["members"])):
-            for index, name in enumerate(sorted(members)):
-                if share and members[name].get("step") == "copied" and members[name].get("intent") != "delete-source":
+            order = replay + fresh if prepared else sorted(members)
+            for index, name in enumerate(order):
+                if share and name in fresh:
                     while not share.limit(1, 0, len(members)-index):
                         self.sleep(1)
                         self.assert_writer()
@@ -4255,13 +4830,9 @@ class GroupEngine:
         # Only Kubernetes operations overlap. One writer advances each iterator
         # synchronously and every write still uses the current journal generation.
         pending = deque()
+        owners = {}
         self._binding_waits = {}
         try:
-            # Reconcile every interrupted slot before releasing any new name.
-            # A successful DELETE can still be recorded as copied / delete-source.
-            replay = sorted(n for n, m in members.items()
-                            if m.get("step") != "copied" or m.get("intent") == "delete-source")
-            fresh = sorted(set(members) - set(replay))
             stats = self.journal.setdefault("transferStats", {})
             width, _ = self.pressure.constrain(width, stats, "switch")
             for batch in (replay, fresh):
@@ -4272,7 +4843,7 @@ class GroupEngine:
                         inflight = sum(steps is not None for steps, _ in pending)
                         allowed = share.limit(width, inflight, len(names)+inflight)
                         if not allowed and not pending:
-                            self._reserve_sleep(1)
+                            self._grant_sleep()
                             self.assert_writer()
                             continue
                     if names:
@@ -4290,18 +4861,70 @@ class GroupEngine:
                     now = self.now()
                     for _ in range(len(pending)):
                         steps, due = pending.popleft()
-                        if due is None or due <= now:
+                        if isinstance(due, (_CreateIntent, _ReleaseCheck)) or due is None or due <= now:
                             break
                         pending.append((steps, due))
                     else:
                         self._reserve_sleep(min(due for _, due in pending) - now)
                         continue
+                    if isinstance(due, _ReleaseCheck):
+                        checks = [due] + [d for _, d in pending if isinstance(d, _ReleaseCheck)]
+                        if len(checks) > 1:
+                            self._record_releases(checks)
+                        pending = deque((s, None if isinstance(d, _ReleaseCheck) else d) for s, d in pending)
+                    if isinstance(due, _CreateIntent):
+                        # Only slots that have individually observed binder
+                        # acknowledgement participate. Never wait for a straggler.
+                        ready = [due.name] + [d.name for _, d in pending if isinstance(d, _CreateIntent)]
+                        self._record_intents(ready, create=True)
+                        pending = deque((s, None if isinstance(d, _CreateIntent) else d) for s, d in pending)
                     if steps is None:
                         if not names or len(pending) >= allowed:
                             continue
-                        steps = self._swap_steps(names.popleft(), overlap=True)
-                    delay = self._advance_swap(steps)
-                    if delay is not None:
+                        fresh_bulk = combined and batch is fresh
+                        if fresh_bulk and names[0] not in prepared:
+                            # Asynchronous binding usually frees one slot at a time.
+                            # Amortize the journal barrier across up to one current
+                            # window of future requests. This never reserves a slot,
+                            # starts a delete or carries any live object forward.
+                            # Sparse intents can survive a takeover. Never rewrite
+                            # those, even when they occur later in the same window.
+                            group = [n for n in islice(names, min(8, allowed)) if n not in prepared]
+                            if len(group) > 1:
+                                self._record_intents(group, create=False)
+                                prepared.update(group)
+                                # A ConfigMap write did not consume any slots.
+                                # Ask again even for the first physical release.
+                                pending.appendleft((None, None))
+                                width, held = self.pressure.constrain(width, self.journal["transferStats"], "switch")
+                                if held:
+                                    confirmed = 0
+                                continue
+                        name = names.popleft()
+                        steps = self._swap_steps(name, overlap=True, prepared=name in prepared,
+                                                 combine_create=fresh_bulk)
+                        owners[steps] = name
+                    # Only wake *other* live slots after a successful turn.
+                    # The next poll reacquires writer, claim, PV and lock
+                    # observations even if a name was ready a moment ago.
+                    hints = set() if combined and batch is fresh and pending else None
+                    self._binder_ready = hints
+                    try:
+                        delay = self._advance_swap(steps)
+                    finally:
+                        self._binder_ready = None
+                    if hints and self._bulk_overlap_allowed():
+                        # Preserve the binder's initial 50 ms head start.
+                        after = self.now() + .05
+                        for i, (other, when) in enumerate(pending):
+                            if isinstance(when, (int, float)) and when > after and owners.get(other) in hints:
+                                pending[i] = (other, None)
+                                timing.binder_wake()
+                    if delay is None:
+                        owners.pop(steps, None)
+                    if isinstance(delay, (_CreateIntent, _ReleaseCheck)):
+                        pending.append((steps, delay))
+                    elif delay is not None:
                         pending.append((steps, self.now() + delay if delay else None))
                     # A request inside this step may itself have triggered a cut.
                     width, held = self.pressure.constrain(width, self.journal["transferStats"], "switch")
@@ -4319,6 +4942,7 @@ class GroupEngine:
     @timing.measure("switch")
     def _advance_swap(self, steps):
         # None means finished, zero means runnable, positive means poll later.
+        # A create token keeps its slot until the durable intent barrier.
         try:
             return next(steps) or 0
         except StopIteration:
@@ -4409,7 +5033,7 @@ class GroupEngine:
         while self._advance_swap(steps):
             pass
 
-    def _swap_steps(self, name, *, overlap):
+    def _swap_steps(self, name, *, overlap, prepared=False, combine_create=False):
         """Yield only at durable boundaries. Reload journal state after other pairs advance."""
         member = self.journal["members"][name]
         if member.get("step") == "rebound":
@@ -4418,7 +5042,8 @@ class GroupEngine:
             return
         if not _step_reached(member.get("step"), "source-released"):
             yield from self._release_steps(name, "source", "source-released",
-                                           overlap and self.named_prebinding)
+                                           overlap and self.named_prebinding, prepared=prepared,
+                                           combine=combine_create)
         else:
             self._confirm_released(name, "source")
         member = self.journal["members"][name]
@@ -4434,14 +5059,19 @@ class GroupEngine:
         if member.get("prebind"):
             if member["step"] == "source-released":
                 if member["intent"] == "delete-destination":
-                    yield from self._release_steps(name, "destination", "destination-released", overlap)
+                    yield from self._release_steps(name, "destination", "destination-released", overlap,
+                                                   combine=combine_create)
                 deadline = self.now() + self.idle_wait
                 if not self._prebind(name, deadline, defer=overlap):
-                    yield
+                    # Give the binder a short head start. A ready sibling
+                    # can use this interval. Keep normal backoff if it lags.
+                    yield self._binder_head_start()
                     delays = poll_delays()
                     while not self._prebind(name, deadline, defer=True, submitted=True):
                         yield min(next(delays), max(0, deadline - self.now()))
-                self.create_rebuilt(name)
+                if combine_create:
+                    yield _CreateIntent(name)
+                self.create_rebuilt(name, prepared=combine_create)
             else:
                 self._require_rebuilt_claim(name, self.pvc(name))
         else:
@@ -4456,13 +5086,30 @@ class GroupEngine:
             self.reserve(name)
         if overlap:
             self._binding_waits[name] = self.now()
-            yield
+            yield self._binder_head_start() if self.journal["members"][name].get("prebind") else None
+        # A pending PVC must retain its slot, but sleeping here would also
+        # stop every unrelated reservation. Only yield outside the pair view,
+        # after a durable create. The next poll rechecks all four bindings.
+        if overlap and self.journal["members"][name].get("prebind"):
+            polls = self._binding_steps(name)
+            while (delay := self._poll_binding(polls)) is not None:
+                yield delay
+        else:
+            self.wait_member(name)
         self._finish_swap(name)
         if overlap:
             del self._binding_waits[name]
 
+    def _binder_head_start(self):
+        if self.plan.get("runVolumeInventory") and self._bulk_overlap_allowed(named=True):
+            return min(.05, self.idle_wait / 4)
+        return None
+
+    @timing.measure("bindWait")
+    def _poll_binding(self, polls):
+        return next(polls, None)
+
     def _finish_swap(self, name):
-        self.wait_member(name)
         self.journal["members"][name]["step"] = "rebound"
         self.journal["members"][name]["intent"] = ""
         self.journal["phase"] = "swapping"
@@ -4534,7 +5181,14 @@ class GroupEngine:
             if submitted and self._reservation_state(member, None, pv) == "waiting":
                 state = "waiting"
             else:
-                pv, state = self._check_prebind(member, self.pvc(name), pv)
+                if pv is None:
+                    with self._pair_view(member):
+                        pv, state = self._check_prebind(member, self.pvc(name))
+                else:
+                    # An acknowledgement read precedes the tombstone/claim
+                    # checks. Do not reuse any values from a previous poll.
+                    with self._pair_view(member, after_ack=True):
+                        pv, state = self._check_prebind(member, self.pvc(name), pv)
             if state == "ready":
                 return True
             if self.now() >= deadline or state == "pinned":
@@ -4569,6 +5223,12 @@ class GroupEngine:
                 return False
             self._reserve_sleep(next(delays))
 
+    @timing.measure("grantSleep")
+    def _grant_sleep(self):
+        # Keep the aggregate reservation metric comparable to prior runs.
+        # grantSleep is the subset waiting for admission with no active pair.
+        self._reserve_sleep(1)
+
     @timing.measure("reserveSleep")
     def _reserve_sleep(self, delay):
         self.sleep(delay)
@@ -4577,7 +5237,7 @@ class GroupEngine:
     def _release_sleep(self, delay):
         self.sleep(delay)
 
-    def _released(self, name, role, step):
+    def _mark_released(self, name, role, step):
         member = self.journal["members"][name]
         if (role == "source" and step == "source-released" and self.named_prebinding
                 and self.members_by_source[name].get("expected") and member.get("intent") == "delete-source"
@@ -4591,25 +5251,61 @@ class GroupEngine:
             member["intent"] = "prebind"
         else:
             member["step"] = step
+
+    def _released(self, name, role, step):
+        self._mark_released(name, role, step)
         self.journal = self.save_journal(self.journal, handoff=True)
         self._fixture_halt(step, name)
 
-    def _release_steps(self, name, role, step, overlap):
-        deadline = self._issue_delete(name, role, step)
+    def _release_steps(self, name, role, step, overlap, *, prepared=False, combine=False):
+        deadline = self._issue_delete(name, role, step, prepared=prepared)
         if deadline is not None:
-            if overlap:
+            if overlap and combine:
+                yield _ReleaseCheck(name, role, step, deadline)
+                if self._recorded_release(name, role):
+                    return
+            elif overlap:
                 yield
-            self._wait_release(name, role, step, deadline)
+            delay = .15
+            while not self._released_if_absent(name, role, step, deadline):
+                # The DELETE is durable. Keep this slot, but let independent
+                # pairs progress while pvc-protection removes its finalizer.
+                if overlap:
+                    yield delay
+                else:
+                    self._release_sleep(delay)
+                delay = min(1, delay * 2)
 
     def delete_original(self, name, role, step):
         for _ in self._release_steps(name, role, step, False):
             pass
 
+    def _release_observation(self, member, claim):
+        """Read one deletion candidate and its two pinned PVs after the guard."""
+        if (not self.plan.get("runVolumeInventory") or not isinstance(self.api, Api)
+                or not self._bulk_overlap_allowed(named=True)):
+            return self.pvc(claim), None
+        # These GETs have no dependency on one another. Never derive the
+        # volume names from a returned claim or reuse a prior guard's data.
+        names = [member["sourcePv"], member["destinationPv"]]
+        path = f"/api/v1/namespaces/{q(self.namespace)}/persistentvolumeclaims/{q(claim)}"
+        observed = self.api.read_batch([path] + ["/api/v1/persistentvolumes/" + q(n) for n in names])
+        if len(observed) != 3 or (observed[0] is not None and _meta(observed[0]).get("name") != claim):
+            raise CutoverError(["Inconsistent claim identity before release"])
+        current, source, destination = observed
+        for pv, side in ((source, "source"), (destination, "destination")):
+            if (not pv or _meta(pv).get("name") != member[side+"Pv"]
+                    or _meta(pv).get("uid") != member[side+"PvUid"]
+                    or _meta(pv).get("deletionTimestamp") or lock_holder(pv) != self.lock_token):
+                raise CutoverError(["Inconsistent volume identity or ownership before release"])
+        return current, (source, destination)
+
     # The same name is expected to exist again later. Bind deletion to the observed
     # incarnation so a delayed request cannot remove the replacement.
     @timing.measure("release")
-    def _issue_delete(self, name, role, step):
+    def _issue_delete(self, name, role, step, *, prepared=False):
         member = self.journal["members"][name]
+        previously_requested = member.get("intent") == f"delete-{role}"
         claim = member["sourceClaim" if role == "source" else "destinationClaim"]
         uid = member["sourceUid" if role == "source" else "destinationUid"]
         if _step_reached(member.get("step"), step):
@@ -4617,8 +5313,11 @@ class GroupEngine:
             return
         # For a committed staging intent the guarded read below is the
         # first and only read we need. It also handles a lost DELETE response.
-        if not (role == "destination" and member.get("prebind")
-                and member.get("step") == "source-released" and member.get("intent") == "delete-destination"):
+        if prepared:
+            if role != "source" or member.get("step") != "copied" or member.get("intent") != "delete-source":
+                raise CutoverError(["The prepared release record changed"])
+        elif not (role == "destination" and member.get("prebind")
+                  and member.get("step") == "source-released" and member.get("intent") == "delete-destination"):
             current = self.pvc(claim)
             if current is not None and role == "source" and _meta(current)["uid"] == member.get("rebuiltUid"):
                 self._require_rebuilt_claim(name, current)
@@ -4634,7 +5333,9 @@ class GroupEngine:
             member["intent"] = f"delete-{role}"
             self.journal = self.save_journal(self.journal, handoff=True)
         self.before_write()
-        current = self.pvc(claim)
+        current, volumes = self._release_observation(member, claim)
+        if prepared and (current is None or _meta(current).get("deletionTimestamp")):
+            raise CutoverError(["The prepared source disappeared or started terminating before release"])
         if current is None:
             self._note_audit("skip-delete", name=name, role=role, claim=claim, uid=uid, reason="already absent")
             self._released(name, role, step)
@@ -4646,70 +5347,95 @@ class GroupEngine:
                 return
             raise CutoverError([f"{claim} changed UID before delete; the incumbent was not deleted"])
         from .inventory import CLONING_FINALIZER, pending_clones, replacement_risk
-        if (CLONING_FINALIZER in (_meta(current).get("finalizers") or ())
-                and claim in pending_clones(self.list_pvcs())):
-            raise CutoverError([f"{claim} still has a pending PVC clone"])
+        if CLONING_FINALIZER in (_meta(current).get("finalizers") or ()):
+            if claim in pending_clones(self.list_pvcs()):
+                raise CutoverError([f"{claim} still has a pending PVC clone"])
+            # A namespace scan intervened. Obtain both volumes again below.
+            volumes = None
         risk = replacement_risk(_meta(current))
         if risk:
             raise CutoverError([risk])
         path = f"/api/v1/namespaces/{q(self.namespace)}/persistentvolumeclaims/{q(claim)}"
-        source_pv = self.pv(member["sourcePv"])
-        destination_pv = self.pv(member["destinationPv"])
+        if volumes is not None:
+            source_pv, destination_pv = volumes
+        else:
+            source_pv = self.pv(member["sourcePv"])
+            destination_pv = self.pv(member["destinationPv"])
         if role == "source":
             check_source_metadata(current, member["sourceSnapshot"], source_pv, destination_pv, member.get("pvMetadataDigest"))
         policy_problems = release_policy_problems(source_pv, destination_pv)
         if policy_problems:
             raise CutoverError(policy_problems)
+        if _meta(current).get("deletionTimestamp"):
+            if not previously_requested:
+                raise CutoverError(["The original claim started terminating before the release request"])
+            # A lost response may leave pvc-protection on the exact UID. Keep
+            # the slot and wait for absence instead of issuing a second DELETE.
+            self._note_audit("skip-delete", name=name, role=role, claim=claim, uid=uid, reason="terminating")
+            return time.monotonic() + self.adopt_wait
         self._note_audit("delete", name=name, role=role, claim=claim, uid=uid, reason="original")
         self.api.delete(path, delete_options(uid, _meta(current)["resourceVersion"]))
         # pvc-protection can outlive the DELETE call. Do not recreate the name, or record the release, until this UID is gone.
         return time.monotonic() + self.adopt_wait
 
     @timing.measure("release")
-    def _wait_release(self, name, role, step, deadline):
+    def _released_if_absent(self, name, role, step, deadline):
+        if not self._release_absent(name, role, deadline):
+            return False
+        self._released(name, role, step)
+        return True
+
+    def _release_absent(self, name, role, deadline):
         member = self.journal["members"][name]
         claim = member["sourceClaim" if role == "source" else "destinationClaim"]
         uid = member["sourceUid" if role == "source" else "destinationUid"]
-        delay = 0.15
-        while True:
-            current = self.pvc(claim)
-            if current is None:
-                break
-            if _meta(current).get("uid") != uid:
-                raise CutoverError([f"{claim} changed UID during release; the new claim was left untouched"])
-            if time.monotonic() >= deadline:
-                raise CutoverError([f"{claim} original claim is still present after release; it was not deleted again"])
-            self._release_sleep(delay)
-            delay = min(1, delay * 2)
-        self._released(name, role, step)
+        current = self.pvc(claim)
+        if current is None:
+            return True
+        if _meta(current).get("uid") != uid:
+            raise CutoverError([f"{claim} changed UID during release; the new claim was left untouched"])
+        if time.monotonic() >= deadline:
+            raise CutoverError([f"{claim} original claim is still present after release; it was not deleted again"])
+        return False
 
     def rebuild_intent(self, member, destination_pv):
         return rebuilt_claim(
             member["sourceSnapshot"], destination_pv, self.namespace, self.plan["runId"],
-            frozen_nfs=self.frozen_nfs or self.frozen_smb, unix_shared=self.plan.get("unixNfs") in ("both", "shared"),
+            frozen_nfs=self.frozen_nfs or self.frozen_smb, unix_shared=self.plan.get("unixNfs") in unix_nfs.TWO_EXPORTS,
             source_driver=(member.get("sourceEvidence") or {}).get("driver"),
         )
 
-    @timing.measure("create")
-    def create_rebuilt(self, name):
-        member = self.journal["members"][name]
-        if member.get("rebuiltUid") and _step_reached(member.get("step"), "rebuilt-created"):
-            self._require_rebuilt_claim(name, self.pvc(member["sourceClaim"]))
-            return
-        self.before_write()
-        destination_pv = self.pv(member["destinationPv"])
+    def _creation_body(self, member, destination_pv):
         intent = self.rebuild_intent(member, destination_pv)
         creation_key = "k8ator.example/handoff-creation-id"
         prior = (_meta(member.get("rebuiltIntent") or {}).get("annotations") or {}).get(creation_key)
         intent["metadata"]["annotations"][creation_key] = prior if prior and member.get("intent") == "create-rebuilt" else uuid.uuid4().hex
-        member["intent"] = "create-rebuilt"
-        member["rebuiltIntent"] = intent
-        self.journal = self.save_journal(self.journal, handoff=True)
+        return intent
+
+    @timing.measure("create")
+    def create_rebuilt(self, name, *, prepared=False):
+        member = self.journal["members"][name]
+        if member.get("rebuiltUid") and _step_reached(member.get("step"), "rebuilt-created"):
+            self._require_rebuilt_claim(name, self.pvc(member["sourceClaim"]))
+            return
+        if prepared:
+            intent = member.get("rebuiltIntent")
+            if not intent or member.get("intent") != "create-rebuilt" or not member.get("prebind"):
+                raise CutoverError(["The prepared replacement record changed"])
+        else:
+            self.before_write()
+            intent = self._creation_body(member, self.pv(member["destinationPv"]))
+            member["intent"] = "create-rebuilt"
+            member["rebuiltIntent"] = intent
+            self.journal = self.save_journal(self.journal, handoff=True)
         self.before_write()
         try:
             body = intent
             if member.get("prebind"):
-                self._check_prebind(self.journal["members"][name], self.pvc(name))
+                with self._pair_view(member):
+                    pv, state = self._check_prebind(self.journal["members"][name], self.pvc(name))
+                    if prepared and (state != "ready" or self._creation_body(member, pv) != intent):
+                        raise CutoverError(["The prepared replacement no longer matches the reservation"])
             elif self.plan["fidelity"] == "posix" and isinstance(self.api, Api):
                 body = _awaiting_reservation(intent)
             created = self.api.create(f"/api/v1/namespaces/{q(self.namespace)}/persistentvolumeclaims", body)
@@ -4831,7 +5557,14 @@ class GroupEngine:
             raise CutoverError(["Binding identity changed before reservation notification"])
         self.before_write()
         if member.get("prebind"):
-            fresh, state = self._check_prebind(member, claim)
+            with self._pair_view(member):
+                fresh, state = self._check_prebind(member, claim)
+                if getattr(self, "_view", None) is not None:
+                    latest = self.pvc(name)
+                    if not latest or _meta(latest).get("uid") != member["rebuiltUid"]:
+                        raise CutoverError(["Claim identity changed before reservation notification"])
+                    if _meta(latest).get("resourceVersion") != actual["resourceVersion"]:
+                        return True  # The binder made progress. Do not patch stale state.
             if (state != "pinned" or (fresh.get("status") or {}).get("phase") != "Bound"
                     or _meta(fresh)["resourceVersion"] != _meta(pv).get("resourceVersion")):
                 return True  # Observe the changed pair again before doing anything.
@@ -4861,8 +5594,12 @@ class GroupEngine:
 
     @timing.measure("bindWait")
     def wait_member(self, name):
+        for delay in self._binding_steps(name):
+            self.sleep(delay)
+
+    def _binding_steps(self, name):
         delay = 0.2
-        member = self.journal["members"][name]
+        expected_uid = self.journal["members"][name].get("rebuiltUid")
         started = self.now()
         deadline = started + self.idle_wait
         retry_at = getattr(self, "_binding_waits", {}).get(name, started) + min(1.0, self.idle_wait / 3)
@@ -4870,16 +5607,21 @@ class GroupEngine:
         attempted = False
         while self.now() < deadline:
             self.assert_writer()
-            claim = self.pvc(member["sourceClaim"])
-            pv = self.pv(member["destinationPv"])
-            claim_ref = ((pv or {}).get("spec") or {}).get("claimRef") or {}
+            member = self.journal["members"][name]
+            if member.get("rebuiltUid") != expected_uid:
+                raise CutoverError(["The recorded replacement identity changed while waiting for binding"])
+            with self._pair_view(member) if member.get("prebind") else contextlib.nullcontext():
+                claim = self.pvc(member["sourceClaim"])
+                pv = self.pv(member["destinationPv"])
+                claim_ref = ((pv or {}).get("spec") or {}).get("claimRef") or {}
+                if member.get("prebind"):
+                    if not claim or _meta(claim).get("uid") != member["rebuiltUid"]:
+                        raise CutoverError(["The replacement claim changed before binding"])
+                    _, state = self._check_prebind(member, claim, pv)
             if member.get("prebind"):
-                if not claim or _meta(claim).get("uid") != member["rebuiltUid"]:
-                    raise CutoverError(["The replacement claim changed before binding"])
-                _, state = self._check_prebind(member, claim, pv)
                 if state != "pinned" or (pv.get("status") or {}).get("phase") != "Bound":
                     previous_pending = None
-                    self.sleep(delay)
+                    yield delay
                     delay = min(2, delay * 2)
                     continue
                 # No additional requests on the fast path. Use the normal
@@ -4891,17 +5633,17 @@ class GroupEngine:
                 previous_pending = versions
                 attempted |= recheck
                 if self._notify_reservation(name, member, claim, pv, recheck=recheck):
-                    self.sleep(0.1)
+                    yield 0.1
                     continue
             elif self._notify_reservation(name, member, claim, pv, defer_removal=self.now() < retry_at):
-                self.sleep(0.1)
+                yield 0.1
                 continue
             if claim and _meta(claim)["uid"] == member.get("rebuiltUid") and (claim.get("status") or {}).get("phase") == "Bound" and claim_ref.get("uid") == member["rebuiltUid"]:
                 problems = binding_metadata_problems(member, claim, pv, self.plan["runId"])
                 if problems:
                     raise CutoverError(problems)
                 return
-            self.sleep(delay)
+            yield delay
             delay = min(2, delay * 2)
         raise CutoverError([f"{name} did not bind back; the reservation was not cleared"])
 
@@ -5136,7 +5878,7 @@ class GroupEngine:
         current = self.read_config()
         if current is None:
             raise CutoverError(["group journal is missing"])
-        self.journal = journal_codec.decode(current["data"]["journal"])
+        self.journal = _recovery_journal(self.plan, current)
         self.generation = self.journal.get("generation")
         if self.journal.get("writerPodUid") != self.writer_uid:
             self.adopt_writer(restoring=True)
@@ -5209,7 +5951,21 @@ class GroupEngine:
             self.api.delete(f"/api/v1/namespaces/{q(self.namespace)}/pods/{q(name)}",
                             delete_options(uid, _meta(pod)["resourceVersion"]))
 
-    def _adopt_for_cancel(self):
+    def _seed_cancel_requested(self, current, journal):
+        if not self.plan.get("warm") or journal.get("scheduleKind") != "final":
+            return False
+        control = json.loads(current["data"].get("control") or "{}")
+        if control.get("action") != "cancel":
+            return False
+        from .progress import can_cancel_seed
+        if (control.get("n") != journal.get("refreshNumber") or journal.get("finalRequested")
+                or journal.get("namespace") != self.namespace or journal.get("runId") != self.plan["runId"]
+                or journal.get("scale") or journal.get("podShutdown")
+                or not (can_cancel_seed(journal) or journal.get("phase") in {"aborting", "aborted"})):
+            raise CutoverError(["The cancellation does not match the waiting online pass"])
+        return True
+
+    def _adopt_for_cancel(self, *, waiting=False):
         # A cancelled warm copy can leave the application running. Exclude
         # attachments only on the destinations during journal takeover. No
         # bind or data operation runs under this narrower check.
@@ -5217,7 +5973,7 @@ class GroupEngine:
         journal = self.journal
         if (not self.plan.get("warm") or self.plan.get("fidelity") != "posix"
                 or self.plan.get("ownership") or journal.get("scale") or journal.get("finalRequested")
-                or not can_cancel_originals(journal)):
+                or not can_cancel_originals(journal, waiting=waiting)):
             return self.adopt_writer()
         records = journal["members"]
         targets = {m.get("destinationPv") for m in self.plan["members"]}
@@ -5231,22 +5987,29 @@ class GroupEngine:
         finally:
             self._attachment_scope = None
 
-    def rollback(self, *, cancel=False):
+    def rollback(self, *, cancel=False, waiting=False):
         current = self.read_config()
         if current is None:
             raise CutoverError(["automatic rollback is not available"])
-        self.journal = journal_codec.decode(current["data"]["journal"])
+        self.journal = _recovery_journal(self.plan, current)
         self.generation = self.journal.get("generation")
+        if waiting and (not cancel or not self._seed_cancel_requested(current, self.journal)):
+            raise CutoverError(["Cancellation no longer owns this control request"])
         if self.journal.get("writerPodUid") != self.writer_uid:
             if cancel:
-                self._adopt_for_cancel()
+                self._adopt_for_cancel(waiting=waiting)
             else:
                 self.adopt_writer()
+        if waiting:
+            # Recheck after adoption, which can wait for a previous worker.
+            self.assert_writer()
+            if not self._seed_cancel_requested(self.read_config(), self.journal):
+                raise CutoverError(["Cancellation changed during takeover"])
         if cancel:
             from .progress import can_cancel_originals
             if (self.plan.get("fidelity") != "posix"
                     or bool(self.plan.get("ownership")) != bool(self.journal.get("ownership"))
-                    or not can_cancel_originals(self.journal)
+                    or not can_cancel_originals(self.journal, waiting=waiting)
                     or not all(m.get("expected") for m in self.plan["members"])):
                 raise CutoverError(["Only a file copy with unchanged original bindings can be cancelled"])
         elif self.journal.get("destinationWritten") or any(member.get("written") for member in (self.journal.get("members") or {}).values()):
@@ -5298,8 +6061,40 @@ class GroupEngine:
 
     def pv(self, name):
         cache = getattr(self, "_view", None)
+        # A namespace LIST grant says nothing about PV inventory access.
+        # Lazily issue only the pinned names when a large validation actually
+        # needs PVs. No observation survives this validation boundary.
+        if (cache is not None and "pv" not in cache and isinstance(self.api, Api)
+                and len(self.plan["members"]) >= 16):
+            names = {m.get(side+"Pv") for m in self.plan["members"] for side in ("source", "destination")}
+            if None not in names and name in names and all(m.get("expected") for m in self.plan["members"]):
+                names = sorted(names)
+                paths = ["/api/v1/persistentvolumes/" + q(n) for n in names]
+                rows = []
+                wide = False
+                for offset in range(0, len(paths), 16):
+                    chunk = paths[offset:offset + 16]
+                    if self._bulk_overlap_allowed(named=True):
+                        # Earn wider overlap separately for each scan. Require
+                        # a full group at under 50 ms per wave. Pressure on
+                        # any read still sends the next group to serial mode.
+                        started = time.monotonic()
+                        rows.extend(self.api.read_batch(chunk, wide=wide))
+                        waves = 2 if wide else 4
+                        wide = (len(paths) >= 128 and len(chunk) == 16
+                                and time.monotonic() - started < .050 * waves)
+                    else:
+                        wide = False
+                        rows.extend(self._get_pv(n) for n in names[offset:offset + 16])
+                if len(rows) != len(names) or any(
+                        row is not None and _meta(row).get("name") != n for n, row in zip(names, rows)):
+                    raise CutoverError(["The named PV validation returned inconsistent identities"])
+                cache["pv"] = dict(zip(names, rows))
         if cache and "pv" in cache:
             return cache["pv"].get(name)
+        return self._get_pv(name)
+
+    def _get_pv(self, name):
         try:
             return self.api.get(f"/api/v1/persistentvolumes/{q(name)}")
         except CutoverError as error:
@@ -5430,6 +6225,7 @@ class GroupEngine:
         return reasons
 
     def preview(self):
+        _require_current_size(self.plan)
         reasons = self.read_only_preflight()
         return {
             "action": "refuse" if reasons else "ok",
@@ -5441,9 +6237,8 @@ class GroupEngine:
             "reference": STS_POLICY_URL,
         }
 
-    def list_objects(self):
-        objects = []
-        queries = [
+    def _workload_queries(self):
+        return [
             (f"/api/v1/namespaces/{q(self.namespace)}/pods", "Pod"),
             (f"/apis/apps/v1/namespaces/{q(self.namespace)}/deployments", "Deployment"),
             (f"/apis/apps/v1/namespaces/{q(self.namespace)}/replicasets", "ReplicaSet"),
@@ -5453,6 +6248,10 @@ class GroupEngine:
             (f"/apis/batch/v1/namespaces/{q(self.namespace)}/cronjobs", "CronJob"),
             (f"/apis/autoscaling/v2/namespaces/{q(self.namespace)}/horizontalpodautoscalers", "HorizontalPodAutoscaler"),
         ]
+
+    def list_objects(self):
+        objects = []
+        queries = self._workload_queries()
         def one(path):
             try:
                 return self.api.get(path)
@@ -5461,8 +6260,19 @@ class GroupEngine:
                     return None
                 raise
 
-        if isinstance(self.api, Api):
-            results = self.api.read_batch([path for path, _ in queries])
+        prefetched = (getattr(self, "_view", None) or {}).pop("controllers", None)
+        if prefetched is not None:
+            # Consume exactly once. Continuation pages, discovery fallback,
+            # attachments and the closing writer check still run as usual.
+            results = [one(path) if kind == "Pod" else prefetched[path] for path, kind in queries]
+        elif isinstance(self.api, Api):
+            # Independent GETs only. Use the existing eight reader sessions for
+            # an approved large plan while the API is healthy. Preserve the
+            # fresh attachment and last-writer checks after these lists.
+            if self.plan.get("runVolumeInventory") and self._bulk_overlap_allowed(named=True):
+                results = self.api.read_batch([path for path, _ in queries], wide=True)
+            else:
+                results = self.api.read_batch([path for path, _ in queries])
         else:
             results = [one(path) for path, _ in queries]
         for (path, kind), listed in zip(queries, results):
@@ -6181,10 +6991,10 @@ def initial_owned_copy(source, destination, profile, identity, state_root, mount
     """First pass only. Control files go to state_root. A populated target is left as it is."""
     state = assert_separate_state(state_root, source, destination)
     with StageLease(state):
-        return _initial_copy_locked(source, destination, profile, identity, state, mountinfo_text)
+        return _initial_copy_locked(source, destination, profile, identity, state, mountinfo_text, live_seed=True)
 
 
-def _initial_copy_locked(source, destination, profile, identity, state, mountinfo_text, *, attempt=None):
+def _initial_copy_locked(source, destination, profile, identity, state, mountinfo_text, *, attempt=None, live_seed=False):
     if any(entry.name != "lease" for entry in state.iterdir()):
         raise ValueError("initial copy requires an empty run state directory")
     unexpected = _unexpected_destination_names(Path(destination))
@@ -6196,18 +7006,34 @@ def _initial_copy_locked(source, destination, profile, identity, state, mountinf
             if source_attrs.get(name) != value:
                 raise ValueError("the fresh destination root contains a different application extended attribute")
     file_replay.begin(state, identity, attempt)
-    report = copy_tree(source, destination, profile, mountinfo_text)
+    from .seed_readback import SeedProof
+    proof = SeedProof() if live_seed and profile == "posix" else None
+    report = copy_tree(source, destination, profile, mountinfo_text, live_seed=live_seed, _proof=proof)
+    if not (proof and proof.settled and report.get("sourceAdvanced")):
+        proof = None
     _write_exact(state / "binding.json", json.dumps(identity, separators=(",", ":"), sort_keys=True))
     _write_preexisting(destination, state / "preexisting.json")
     manifest = destination_manifest(destination)
     try:
         initial_checkpoint = _checkpoint(manifest, state / "initial.idx")
+        if initial_checkpoint["sha256"] != report["sha256"]:
+            raise ValueError("destination changed between readback and the first checkpoint")
         checkpoint = {"sha256": initial_checkpoint["sha256"], "fileCount": initial_checkpoint["fileCount"]}
+        if proof:
+            # No timestamp alignment, xattr sync or repair of an unproved target.
+            proof.check_written(destination, manifest)
+            proof.require(source)
         checkpoint.update(stage_metadata(destination, manifest, profile, source))
         _write_exact(state / "initial.json", json.dumps(initial_checkpoint, separators=(",", ":"), sort_keys=True))
         _write_exact(state / "checkpoint.json", json.dumps(checkpoint, separators=(",", ":"), sort_keys=True))
     finally:
         manifest.close()
+    # Reconciliation is permitted once, under the same lease and binding.
+    # _sync_owned_locked revalidates content and metadata before replacing
+    # anything. A second moving target or a corrupt retry must stop here.
+    if report.get("sourceAdvanced"):
+        refreshed = _sync_owned_locked(source, destination, profile, identity, state, reconcile=True, proof=proof)
+        return dict(refreshed, sourceAdvanced=True)
     delta = compare_mounted_trees(source, destination)
     return {
         "bytes": report["bytes"],
@@ -6395,15 +7221,19 @@ def _load_checkpoint(state_root, name):
 class StageLease:
     """Exclusive lease on the external run state. Pruning waits until this is held."""
 
-    def __init__(self, state_root, *, recovery=False):
+    def __init__(self, state_root, *, recovery=False, existing=None):
+        self.existing = existing
         self.recovery = recovery
         self.path = Path(state_root) / "lease"
         self.fd = None
 
     def __enter__(self):
-        self.fd = os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_NONBLOCK | _nofollow(), 0o600)
+        create = os.O_CREAT if self.existing is None else 0
+        self.fd = os.open(self.path, os.O_RDWR | create | os.O_NONBLOCK | _nofollow(), 0o600)
         try:
             info = os.fstat(self.fd)
+            if self.existing is not None and not os.path.samestat(info, self.existing[-1]):
+                raise ValueError("prepared state lease changed before locking")
             if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.geteuid():
                 raise ValueError("run state lease is not an owned regular file")
             # A disconnected client may still own the server-side file lock.
@@ -6420,6 +7250,13 @@ class StageLease:
                         raise
                     time.sleep(min(delay, left))
                     delay = min(2.0, delay * 2)
+            if self.existing is not None:
+                # Re-open each component under the exclusive lease. Compare
+                # only within this mount, never across nodes or passes.
+                state = self.path.parent
+                pinned = _prepared_lease(state.parent.parent, state.name)
+                if not all(os.path.samestat(a, b) for a, b in zip(self.existing, pinned, strict=True)):
+                    raise ValueError("prepared state changed during lease acquisition")
             current = os.stat(self.path, follow_symlinks=False)
             if (not os.path.samestat(info, current) or current.st_nlink != 1
                     or current.st_uid != os.geteuid()):
@@ -6581,7 +7418,7 @@ def sync_owned_tree(source, destination, profile, identity, state_root):
 # A file missing from the source is safe to prune only within a stage we still own. Compare
 # the live destination to the last checkpoint before interpreting any changes as source
 # edits.
-def _sync_owned_locked(source, destination, profile, identity, state):
+def _sync_owned_locked(source, destination, profile, identity, state, *, reconcile=False, proof=None):
     if (state / "receipt.json").exists():
         raise ValueError("final receipt is already recorded. Refusing to sync over it.")
     _require_binding(state, identity)
@@ -6611,6 +7448,8 @@ def _sync_owned_locked(source, destination, profile, identity, state):
             raise ValueError("destination modification times do not match the checkpoint. Refusing to rewrite them.")
     finally:
         live.close()
+    if proof:
+        proof.require(source)
     _apply_manifest_diff(source, destination, profile, state)
     if stat.S_IMODE(Path(destination).lstat().st_mode) != root_mode:
         raise ValueError("destination root mode changed. Refusing to chmod it.")
@@ -6622,8 +7461,13 @@ def _sync_owned_locked(source, destination, profile, identity, state):
             destination, manifest, profile, source, replay_acl=True,
             root_acl_owned=checkpoint.get("rootSecurityMatched", False),
         ))
-        publish_json(state / "checkpoint.json", updated)
         result = _tree_result(source, destination, summary)
+        if reconcile and (not result["exactFullTree"] or manifest_summary(source)["sha256"] != summary["sha256"]):
+            raise ValueError("source changed again or target readback failed during online reconciliation")
+        if proof:
+            proof.require(destination, target=True)
+            proof.require(source)
+        publish_json(state / "checkpoint.json", updated)
     finally:
         manifest.close()
     return result
@@ -6696,7 +7540,8 @@ def consume_matching_receipt(source, destination, identity, state_root):
 
 def final_owned_result(source, destination, profile, identity, args, state_root):
     state = assert_separate_state(state_root, source, destination)
-    with StageLease(state, recovery=bool(getattr(args, "recover_files", False))):
+    with StageLease(state, recovery=bool(getattr(args, "recover_files", False)),
+                    existing=getattr(args, "prepared_lease", None)):
         return _final_owned_locked(source, destination, profile, identity, args, state)
 
 
@@ -6741,6 +7586,38 @@ def _final_owned_locked(source, destination, profile, identity, args, state):
     text = serialize(body, metadata)
     _write_exact(state / "receipt.json", text)
     return text
+
+
+def _prepared_lease(root, member):
+    """Read an existing seed without needing the root setup container again.
+
+    The setup lock serializes mkdir/chown. There is no creation or ownership
+    change on this path. The member's own exclusive lease still covers every
+    access to the seed contents, including recovery and digest verification.
+    """
+    if not member or "/" in member or member in {".", "..", OWNED_DIR}:
+        raise ValueError("invalid prepared state member")
+    flags = getattr(os, "O_PATH", os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW
+    with contextlib.ExitStack() as stack:
+        def directory(parent, name):
+            fd = os.open(name, flags, dir_fd=parent)
+            stack.callback(os.close, fd)
+            info = os.fstat(fd)
+            if parent is not None and (info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700):
+                raise ValueError("prepared run state ownership or mode changed")
+            return fd
+
+        top = directory(None, root)
+        lock = os.stat(".k8ator-state-init.lock", dir_fd=top, follow_symlinks=False)
+        if not stat.S_ISREG(lock.st_mode) or lock.st_nlink != 1:
+            raise ValueError("run state initialization lock is not a private regular file")
+        owned = directory(top, "owned")
+        child = directory(owned, member)
+        lease = os.stat("lease", dir_fd=child, follow_symlinks=False)
+        if (not stat.S_ISREG(lease.st_mode) or lease.st_nlink != 1
+                or lease.st_uid != os.geteuid() or stat.S_IMODE(lease.st_mode) != 0o600):
+            raise ValueError("prepared run state lease is not a private owned file")
+        return os.fstat(top), os.fstat(owned), os.fstat(child), lock, lease
 
 
 def prepare_run_state(path, member, *, file_owners=False):
@@ -6831,6 +7708,8 @@ def _filesystem_pass(args, identity):
     metadata = {"mode": "preserved", "uid": "preserved", "gid": "preserved", "posixAcl": "preserved"}
     body = {k: report[k] for k in ("bytes", "sha256", "names", "exactFullTree", "treeDelta")}
     receipt = eligibility_receipt(args, body, "posix", metadata)
+    if report.get("sourceAdvanced"):
+        receipt["onlineReconciliations"] = 1
     if getattr(args, "unix_nfs", None):
         receipt["unixNfs"] = args.unix_nfs
         metadata.update(posixAcl="verified absent", selinux="transport defaults only")
@@ -6841,7 +7720,7 @@ def _filesystem_pass(args, identity):
 def copy_main(args):
     gate = "await_mount" if args.mode == "Filesystem" else "detect_missing"
     if getattr(args, gate, False):
-        payload = block_ready.wait_for_permit(report_wait=args.mode == "Block")
+        payload = block_ready.wait_for_permit(report_wait=True)
         if payload:
             with contextlib.ExitStack() as stack:
                 try:
@@ -6862,6 +7741,12 @@ def copy_main(args):
 
 
 def _copy_main(args):
+    if getattr(args, "require_prepared_state", False) is True:
+        if (args.mode != "Filesystem" or args.profile != "posix" or args.file_owners or args.unix_nfs
+                or args.single_phase or args.cutover_pass != "final-quiesced" or not args.await_mount
+                or args.state != "/run-state/owned/" + args.member or os.geteuid() != 65532):
+            raise ValueError("prepared state requires an approved non-root final filesystem copy")
+        args.prepared_lease = _prepared_lease("/run-state", args.member)
     if args.mode == "Filesystem":
         if not getattr(args, "state", None):
             raise SystemExit("filesystem copy needs --state outside the customer volumes")
@@ -6880,7 +7765,7 @@ def _copy_main(args):
                 raise
             from .fidelity import mount_type
             if getattr(args, "unix_nfs", None):
-                from .unix_nfs import worker, network_side
+                from .unix_nfs import worker, mount_role
                 from .fresh_read import verify_tree
                 side = args.unix_nfs
                 if ((args.single_phase and args.cutover_pass != "final-quiesced") or not args.file_owners
@@ -6888,13 +7773,13 @@ def _copy_main(args):
                         or (args.recover_files or args.file_attempt) and not (args.single_phase or args.durable_stage)
                         or getattr(args, "unix_posix_acl", False) and not args.link_aware):
                     raise ValueError("Unix NFS requires file owner access and a supported pass")
-                mounts = [(args.source, True, network_side(side, "source")),
-                          (args.destination, False, network_side(side, "destination"))]
+                mounts = [(args.source, True, mount_role(side, "source")),
+                          (args.destination, False, mount_role(side, "destination"))]
                 acl = getattr(args, "unix_posix_acl", False)
                 native = getattr(args, "native_nfs4_acl", False)
                 if native and (side != "both" or not args.link_aware or acl):
                     raise ValueError("Native NFSv4 ACLs require two NFS shares and the link index")
-                with worker(mounts, posix_acl=acl, native_acl=native, shared=args.unix_nfs == "shared"):
+                with worker(mounts, posix_acl=acl, native_acl=native):
                     identity = owned_identity(
                         args.namespace, args.run_id, args.source_uid, args.source_pv_uid,
                         args.destination_uid, args.destination_pv_uid, args.cluster_uid, args.namespace_uid)
@@ -6999,6 +7884,7 @@ def main(argv=None):
     copy.add_argument("--cluster-uid")
     copy.add_argument("--namespace-uid")
     copy.add_argument("--state")
+    copy.add_argument("--require-prepared-state", action="store_true")
     copy.add_argument("--single-phase", action="store_true")
     copy.add_argument("--durable-stage", action="store_true")
     attempt = copy.add_mutually_exclusive_group()
@@ -7012,7 +7898,7 @@ def main(argv=None):
     copy.add_argument("--file-workers", type=int, choices=range(1, 9), default=8)
     copy.add_argument("--file-owners", action="store_true")
     copy.add_argument("--link-aware", action="store_true")
-    copy.add_argument("--unix-nfs", choices=("source", "destination", "both", "shared"))
+    copy.add_argument("--unix-nfs", choices=unix_nfs.DIRECTIONS)
     copy.add_argument("--unix-posix-acl", action="store_true")
     copy.add_argument("--native-nfs4-acl", action="store_true")
     prepare = commands.add_parser("prepare-state")
@@ -7032,7 +7918,7 @@ def main(argv=None):
         finally:
             _file_workers.reset(token)
     plan = json.loads(args.plan.read_text(encoding="utf-8"))
-    plan = normalize_plan(plan)
+    plan = normalize_plan(plan, saved=args.command in RECOVERY_COMMANDS)
     if args.command == "render":
         print(dump_documents(render_bundle(plan)), end="")
         return 0
@@ -7060,7 +7946,7 @@ def _run_job(client, args, plan, writer):
                 if not uid:
                     raise CutoverError(["cannot establish the migration namespace identity"])
                 plan[key] = uid
-    engine = GroupEngine(client, plan, writer)
+    engine = GroupEngine(client, plan, writer, recovery_only=args.command in RECOVERY_COMMANDS)
     raw_halt = os.environ.get("K8ATOR_FIXTURE_HALT_AFTER", "")
     if raw_halt:
         if args.command != "execute":

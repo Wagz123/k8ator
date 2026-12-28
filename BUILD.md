@@ -1,8 +1,8 @@
-# Building K8ator 0.2.1-beta.1 for local testing
+# Building K8ator 0.2.1-beta.2 for local testing
 
-These contributor steps produce local candidate archives. The [installation guide](README.md) explains the chart. A local build does not publish a tag, push images or carry the signed verification of an earlier release.
+These contributor steps produce local archives. The [installation guide](README.md) explains the chart. A local build does not publish a tag, push images or carry the signed verification of an earlier release.
 
-Start from a clean checkout of the reviewed candidate commit on Linux AMD64 with Bash, Git, Python
+Start from a clean checkout of the `v0.2.1-beta.2` tag on Linux AMD64 with Bash, Git, Python
 3.11+, curl, GNU coreutils, gzip, Podman 5, Skopeo and Trivy. Enable AArch64
 binfmt emulation before building ARM64. Run all steps under the same
 account on an isolated builder. No cluster access is needed.
@@ -13,7 +13,11 @@ account on an isolated builder. No cluster access is needed.
 set -euo pipefail
 test -z "$(git status --porcelain)"
 revision=$(git rev-parse 'HEAD^{commit}')
-git show HEAD:deploy/helm/k8ator/Chart.yaml | grep -Fx 'version: 0.2.1-beta.1'
+git show HEAD:deploy/helm/k8ator/Chart.yaml | grep -Fx 'version: 0.2.1-beta.2'
+# Keep the source revision timestamp for repeatable SPDX creation dates.
+export SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$revision")
+# Make extracted runtime checks readable by the unprivileged image user.
+umask 022
 work=$(mktemp -d)
 echo "$work"
 mkdir "$work/source"
@@ -48,7 +52,7 @@ deploy/build/scan.sh ../images ../reports
 
 The output contains compressed Docker archives and SPDX 2.3 inventories
 for core and SMB on both platforms and the AMD64 coordinator. Each archive
-uses the image name under `ghcr.io/wagz123/` with tag `0.2.1-beta.1`.
+uses the image name under `ghcr.io/wagz123/` with tag `0.2.1-beta.2`.
 Import the correct architecture on each node. For an isolated AMD64 Kind
 cluster, set `CLUSTER` to the exact disposable cluster name and verify its
 nodes before loading the local images. Use the same provider and account
@@ -57,7 +61,7 @@ that created the cluster.
 ```bash
 kind get nodes --name "${CLUSTER:?Set the disposable Kind cluster name}"
 for name in k8ator k8ator-smb k8ator-coordinator; do
-    gzip -dc "../images/$name-0.2.1-beta.1-amd64.tar.gz" > "../images/$name.tar"
+    gzip -dc "../images/$name-0.2.1-beta.2-amd64.tar.gz" > "../images/$name.tar"
     kind load image-archive "../images/$name.tar" --name "$CLUSTER"
 done
 ```
@@ -82,9 +86,9 @@ the source revision, platform and sanitized error output.
 
 Use GNU tar, gzip and Helm 3 or 4 from the same clean source tree.
 `deploy/build/chart.sh ../chart` validates the chart and creates
-`../chart/k8ator-0.2.1-beta.1.tgz` with normalized timestamps and ownership.
+`../chart/k8ator-0.2.1-beta.2.tgz` with normalized timestamps and ownership.
 Check both the default install and the explicit namespace configuration
-before using the package. Keep candidate checksums separate from v0.2.0.
+before using the package. Keep local build checksums separate from the published ones.
 Run the [unit tests](tests/README.md) on an unprivileged Linux account.
 Use `go test cmd/k8ator-scan/main.go cmd/k8ator-scan/main_test.go` for
 the scanner.

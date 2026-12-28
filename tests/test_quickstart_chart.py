@@ -110,7 +110,7 @@ class QuickstartChartTests(unittest.TestCase):
         self.assertEqual({o["kind"] for o in default},
                          {"ClusterRole", "ClusterRoleBinding", "ServiceAccount", "Deployment"})
         role = one(default, "ClusterRole")
-        self.assertEqual(rules_for(role), explicit | {("", "namespaces", "list")})
+        self.assertEqual(rules_for(role), explicit | {("", "namespaces", "list"), ("", "persistentvolumes", "list")})
         self.assertFalse(any("resourceNames" in r for r in role["rules"]))
         self.assertNotIn("*", json.dumps(role["rules"]))
         binding = one(default, "ClusterRoleBinding")

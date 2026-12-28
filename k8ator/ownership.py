@@ -10,7 +10,7 @@ import json
 import os
 import re
 
-from .block_cutover import CutoverError, _meta, _missing, delete_options
+from .block_cutover import CutoverError, _meta, _missing, delete_options, ordinal_claim
 
 
 def require(value, reason):
@@ -308,11 +308,11 @@ def select_templates(obj, members, pvcs):
     accounted = set()
     for item in obj["spec"].get("volumeClaimTemplates", []):
         base = _meta(item)["name"]
-        prefix = base + "-" + name + "-"
+        prefix = f"{base}-{name}-"
         claims = {
             _meta(p)["name"]
             for p in pvcs
-            if re.fullmatch(re.escape(prefix) + r"[0-9]+", _meta(p)["name"])
+            if ordinal_claim(_meta(p)["name"], base, name)
         }
         selected = claims.intersection(classes)
         if not selected:

@@ -6,7 +6,7 @@ import time
 import uuid
 from pathlib import Path
 
-from .block_cutover import CutoverError, _digest_fd, _meta, delete_options, in_cluster_execution, kubernetes_client, q
+from .block_cutover import CutoverError, _digest_fd, _meta, delete_options, in_cluster_execution, kubernetes_client, ordinal_claim, q
 from .guarded_pair import GuardedPair
 from .group_cutover import _pod_spec
 from .guard_probe import prove_enforcement
@@ -192,8 +192,8 @@ class SplitBlockHandoff(GuardedPair):
             uses={v["persistentVolumeClaim"]["claimName"] for v in spec.get("volumes",[]) if "persistentVolumeClaim" in v}
             if obj["kind"]=="StatefulSet":
                 for t in obj.get("spec",{}).get("volumeClaimTemplates",[]):
-                    base=t["metadata"]["name"]+"-"+_meta(obj)["name"]+"-"
-                    need(not (source.startswith(base) and source[len(base):].isdigit()), "StatefulSet ordinal storage requires a separate group plan")
+                    need(not ordinal_claim(source, t["metadata"]["name"], _meta(obj)["name"]),
+                         "StatefulSet ordinal storage requires a separate group plan")
             if source not in uses:
                 continue
             need(obj["kind"]!="DaemonSet", "a DaemonSet consumer needs a separate placement review")

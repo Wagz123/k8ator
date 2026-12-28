@@ -6,7 +6,8 @@ from time import monotonic_ns
 
 _current = ContextVar("coordinator_timings", default=None)
 KEYS = ("queue", "api", "inventory", "journal", "guard", "reserve", "bindWait",
-        "release", "create", "switch", "reserveSleep", "releaseSleep")
+        "release", "releaseBatch", "intentBatch", "binderWake", "create", "switch", "reserveSleep", "grantSleep", "releaseSleep", "queueSleep", "conditionalPut", "writeRequest",
+        "slowParallel", "slowDirect", "slowMutation", "limitedRead", "readerPause", "busyResponse", "overlapRead")
 
 
 def records(journal):
@@ -32,7 +33,9 @@ class Measurements:
         self.lock = Lock()
 
     def add(self, key, start):
-        elapsed = max(0, (monotonic_ns() - start) // 1000)
+        self.record(key, max(0, (monotonic_ns() - start) // 1000))
+
+    def record(self, key, elapsed):
         with self.lock:
             row = self.rows.setdefault(key, [0, 0, 0])
             row[0] += 1
@@ -66,6 +69,32 @@ def measure(key):
                 current.add(key, start)
         return measured
     return wrap
+
+
+def response(method, seconds, code, *, parallel):
+    """Count actual slow attempts without retaining paths, arguments or bodies."""
+    current = _current.get()
+    if current:
+        micros = max(0, int(seconds * 1_000_000))
+        if seconds >= .1:
+            key = "slowMutation" if method != "GET" else ("slowParallel" if parallel else "slowDirect")
+            current.record(key, micros)
+        if code in (408, 429, 503, 504):
+            current.record("busyResponse", micros)
+
+
+def overlap(seconds):
+    """Subset of slow parallel reads. Their elapsed times can overlap."""
+    current = _current.get()
+    if current:
+        current.record("overlapRead", max(0, int(seconds * 1_000_000)))
+
+
+def binder_wake():
+    """Count early polls only. A notification is not a measured time saving."""
+    current = _current.get()
+    if current:
+        current.record("binderWake", 0)
 
 
 def admitted():

@@ -327,3 +327,22 @@ class BinderEventTests(unittest.TestCase):
                 with self.assertRaises(CutoverError):
                     group.run()
                 self.assertEqual(api.changes, [])
+
+    def test_pending_poll_yields_without_releasing_the_slot_or_claim(self):
+        api, worker = scenario(SlowBinder())
+        group = worker()
+        def inspect(name):
+            started = group.now()
+            polls = group._binding_steps(name)
+            self.assertEqual(group._poll_binding(polls), 0.2)
+            self.assertEqual(started, group.now())
+            self.assertFalse(api.changes)
+            self.assertNotEqual(group.journal["members"][name]["step"], "rebound")
+            self.assertIsNone(getattr(group, "_view", None))
+            api.store[PVC + "data"]["metadata"]["uid"] = "foreign"
+            group._poll_binding(polls)
+        group.wait_member = inspect
+        with self.assertRaisesRegex(CutoverError, "replacement claim changed"):
+            group.run()
+        self.assertFalse(api.changes)
+        self.assertNotEqual(group.journal["members"]["data"]["step"], "rebound")
